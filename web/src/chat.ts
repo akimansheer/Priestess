@@ -28,11 +28,14 @@ interface Snapshot {
 
 let activeChat = 0
 let activeStream: EventSource | undefined
+let chatLifecycle: AbortController | undefined
 
 export async function openChat(
   deviceId: number, api: ApiRequest, onRevoked: () => Promise<void>,
 ): Promise<void> {
   activeStream?.close()
+  chatLifecycle?.abort()
+  const lifecycle = chatLifecycle = new AbortController()
   const chatId = ++activeChat
   const chat = document.querySelector<HTMLElement>('#chat')!
   const form = document.querySelector<HTMLFormElement>('#message-form')!
@@ -52,6 +55,8 @@ export async function openChat(
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let revision = 0
   let stream: EventSource | undefined
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+  let recovering = false
   let lastApplied = 0
   let actionQueue = Promise.resolve()
 
@@ -76,7 +81,7 @@ export async function openChat(
   async function renderHistory(): Promise<number> {
     const requestId = ++revision
     const { messages, event_cursor, avatar_visible, avatar_action_id, actions } = await api<Snapshot>(
-      `/api/conversations/${conversation_id}/history`,
+      `/api/conversations/${conversation_id}/history`, { signal: AbortSignal.timeout(8000) },
     )
     if (chatId !== activeChat || requestId !== revision) return event_cursor
     if (avatar_action_id >= lastApplied) {
@@ -136,6 +141,8 @@ export async function openChat(
     stream?.close()
     stream = undefined
     clearTimeout(refreshTimer)
+    clearTimeout(recoveryTimer)
+    lifecycle.abort()
     activeChat++
     chat.hidden = true
     avatar.hidden = true
@@ -153,15 +160,14 @@ export async function openChat(
     const source = new EventSource(`/api/events?after=${cursor}`)
     stream = activeStream = source
     source.onopen = () => {
+      if (source !== stream) return
+      clearTimeout(recoveryTimer)
       syncStatus.textContent = '实时同步已连接'
     }
     source.onerror = () => {
       if (source !== stream) return
       syncStatus.textContent = '同步连接已中断'
-      if (source.readyState !== EventSource.CLOSED) return
-      void fetch('/api/devices/me', { cache: 'no-store' }).then(response => {
-        if (response.status === 401 && source === stream) revoked()
-      }).catch(() => undefined)
+      scheduleRecovery()
     }
     for (const kind of ['message.created', 'reply.started', 'reply.completed', 'reply.failed', 'reply.queued']) {
       source.addEventListener(kind, refreshFromEvents)
@@ -170,11 +176,52 @@ export async function openChat(
     source.addEventListener('device.revoked', revoked)
     source.addEventListener('stream.reset', () => {
       source.close()
-      void connectFromSnapshot().catch(() => {
-        syncStatus.textContent = '同步恢复失败，请刷新记录。'
-      })
+      void recover()
     })
   }
+
+  function scheduleRecovery(): void {
+    clearTimeout(recoveryTimer)
+    if (!lifecycle.signal.aborted && navigator.onLine) {
+      recoveryTimer = setTimeout(() => void recover(), 3000)
+    }
+  }
+
+  async function recover(): Promise<void> {
+    if (lifecycle.signal.aborted || recovering || !navigator.onLine) return
+    clearTimeout(recoveryTimer)
+    recovering = true
+    try {
+      await connectFromSnapshot()
+      scheduleRecovery()
+    } catch {
+      if (lifecycle.signal.aborted) return
+      syncStatus.textContent = '同步连接已中断，正在重试…'
+      const device = await fetch('/api/devices/me', {
+        cache: 'no-store', signal: AbortSignal.timeout(4000),
+      }).catch(() => undefined)
+      if (lifecycle.signal.aborted) return
+      if (device?.status === 401) revoked()
+      else scheduleRecovery()
+    } finally {
+      recovering = false
+    }
+  }
+
+  const listener = { signal: lifecycle.signal }
+  window.addEventListener('offline', () => {
+    clearTimeout(recoveryTimer)
+    stream?.close()
+    stream = undefined
+    syncStatus.textContent = '网络已断开，等待恢复…'
+  }, listener)
+  window.addEventListener('online', () => void recover(), listener)
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) void recover()
+  }, listener)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void recover()
+  }, listener)
 
   if (pending) input.value = pending.text
   input.readOnly = Boolean(pending)
@@ -183,7 +230,7 @@ export async function openChat(
 
   refresh.onclick = async () => {
     try {
-      if (!stream || stream.readyState === EventSource.CLOSED) await connectFromSnapshot()
+      if (!stream || stream.readyState === EventSource.CLOSED) await recover()
       else await renderHistory()
       feedback.textContent = ''
     } catch (error) {
@@ -232,5 +279,5 @@ export async function openChat(
       send.textContent = pending ? '重试发送' : '发送'
     }
   }
-  await connectFromSnapshot()
+  await recover()
 }
