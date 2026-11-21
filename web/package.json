@@ -1,0 +1,11 @@
+{
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite": "8.3.8"
+  },
+  "name": "priestess-web",
+  "scripts": {
+    "build": "tsc --noEmit && vite build"
+  },
+  "private": true
+}

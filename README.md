@@ -1,2 +1,30 @@
 # Priestess
+
 赛博女鬼
+
+第一阶段 01 提供 Windows 主机、角色占位页和 SQLite 初始化。
+
+## Windows 启动
+
+需要 Python 3.11+ 和 Node.js 24。从仓库根目录在 PowerShell 运行以下命令。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r server/requirements.txt
+npm.cmd --prefix web ci
+npm.cmd --prefix web run build
+Copy-Item config.example.toml config.toml
+.\start.ps1
+```
+
+浏览器打开 http://127.0.0.1:8000/。页面显示「主机已连接」即可确认页面和同源 API 连通。直接访问 http://127.0.0.1:8000/healthz 可查看就绪状态与数据库版本。用 Ctrl+C 停止服务。
+
+首次启动会创建数据库目录并应用迁移。可用 `-Config` 指定配置文件，数据库的相对路径以配置文件所在目录为基准。
+
+## 手机访问
+
+将 `config.toml` 中的 `host` 改为主机的 Wi-Fi IPv4 地址并重启。手机接入同一 Wi-Fi，在浏览器打开 `http://主机IP:8000/`。如果本机可以访问而手机无法连接，检查 Windows 防火墙是否允许所用端口的专用网络入站，以及路由器是否隔离无线客户端。步骤 01 还没有终端配对，默认配置只监听本机。
+
+Android 模拟器可通过 ADB 转发测试浏览器。服务启动后运行 `adb -s emulator-5554 reverse tcp:8000 tcp:8000`，再在模拟器浏览器打开 `http://127.0.0.1:8000/`。设备编号以 `adb devices` 为准。此路径验证移动浏览器和同源接口，实际手机的 Wi-Fi 路径需单独检查。
+
+开发范围与验收清单见 [第一阶段开发切片](第一阶段开发切片.md)，实际结果见 [进度记录](进度记录.md) 和 [验收记录](验收记录.md)。
