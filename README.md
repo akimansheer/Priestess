@@ -2,7 +2,7 @@
 
 赛博女鬼
 
-第一阶段 01 提供 Windows 主机、角色占位页和 SQLite 初始化。
+第一阶段提供 Windows 主机、设备配对、DeepSeek 文字对话、双端实时同步和指定设备登场。
 
 ## Windows 启动
 
@@ -13,7 +13,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r server/requirements.txt
 npm.cmd --prefix web ci
 npm.cmd --prefix web run build
-Copy-Item config.example.toml config.toml
+if (-not (Test-Path config.toml)) { Copy-Item config.example.toml config.toml }
 .\start.ps1
 ```
 
@@ -43,8 +43,27 @@ Copy-Item config.example.toml config.toml
 
 ## 手机访问
 
-将 `config.toml` 中的 `host` 改为主机的 Wi-Fi IPv4 地址并重启。手机接入同一 Wi-Fi，在浏览器打开 `http://主机IP:8000/`。如果本机可以访问而手机无法连接，检查 Windows 防火墙是否允许所用端口的专用网络入站，以及路由器是否隔离无线客户端。步骤 01 还没有终端配对，默认配置只监听本机。
+将 `config.toml` 中的 `host` 改为主机的 Wi-Fi IPv4 地址并重启。电脑和手机登录时都使用 `http://主机IP:8000/`，端口前用冒号。手机接入同一 Wi-Fi。如果本机可以访问而手机无法连接，检查 Windows 防火墙是否允许所用端口的专用网络入站，以及路由器是否隔离无线客户端。默认配置只监听本机。
 
 Android 模拟器可通过 ADB 转发测试浏览器。服务启动后运行 `adb -s emulator-5554 reverse tcp:8000 tcp:8000`，再在模拟器浏览器打开 `http://127.0.0.1:8000/`。设备编号以 `adb devices` 为准。此路径验证移动浏览器和同源接口，实际手机的 Wi-Fi 路径需单独检查。
+
+## 备份和恢复
+
+以下命令使用 SQLite 的备份接口，可在服务运行时生成一致的数据库副本。将源路径替换为实际配置的数据库路径，并使用一个新的备份文件名。
+
+```powershell
+.\.venv\Scripts\python.exe -c "import sqlite3; from pathlib import Path; src=sqlite3.connect(Path('data/priestess.sqlite3').resolve().as_uri()+'?mode=ro', uri=True); dest=sqlite3.connect(Path.home()/'priestess-backup.sqlite3'); src.backup(dest); dest.close(); src.close()"
+```
+
+恢复时先停止服务，把备份复制到新的数据库路径，并修改 `config.toml` 中的 `database.path` 后启动。原路径可用于回退。备份包含聊天历史和设备记录，应保存在私有位置。管理浏览器的会话凭据和 DeepSeek 密钥分别保存在浏览器和主机环境变量中。恢复原访问地址时可以沿用该地址下仍有效的浏览器会话。
+
+## 双屏验收复现
+
+1. 复制配置示例为独立验收配置，选用空数据库路径及未占用端口。启用 DeepSeek，然后使用 `start.ps1 -Config` 启动。核对 `/healthz` 返回 `ok` 及数据库版本 5。
+2. 在 A 初始化管理设备，生成一次性配对码并在 B 配对。A 告知一个临时称呼，B 直接追问。两端无需刷新即可看到正确称呼。A 指定 B 登场并隐藏，只有 B 改变角色状态。
+3. 在浏览器或测试代理拦截一次已被服务端接受的提交响应。刷新原标签后点「重试发送」，核对历史只出现一条输入和一条回复。
+4. 暂停 B 的网络，重启主机服务，用 A 完成一轮对话。恢复 B 网络，核对新输入和回复都补齐且无重复。
+5. 关闭 B 的页面，从 A 发登场指令。等待管理端显示「已过期」后再打开 B，确认角色保持原可见状态。
+6. 运行数据库备份，停止测试服务，用同一访问地址和备份副本启动。两端应能沿用原配对身份并读到相同历史。
 
 开发范围与验收清单见 [第一阶段开发切片](第一阶段开发切片.md)，实际结果见 [进度记录](进度记录.md) 和 [验收记录](验收记录.md)。
