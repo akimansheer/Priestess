@@ -101,8 +101,10 @@ def device_router(database: Path) -> tuple[APIRouter, Callable[[], None]]:
         code = secrets.token_urlsafe(12)
         expires_at = int(time.time()) + PAIRING_TTL
         with connect(database, write=True) as conn:
-            conn.execute("INSERT INTO pairing_codes (digest, user_id, expires_at) VALUES (?, ?, ?)",
-                         (digest(code), device["user_id"], expires_at))
+            conn.execute(
+                "INSERT INTO pairing_codes (digest, user_id, expires_at, kind) VALUES (?, ?, ?, 'device')",
+                (digest(code), device["user_id"], expires_at),
+            )
         return {"code": code, "expires_at": expires_at}
 
     @router.post("/devices/pair", status_code=201)
@@ -111,7 +113,8 @@ def device_router(database: Path) -> tuple[APIRouter, Callable[[], None]]:
         with connect(database, write=True) as conn:
             row = conn.execute(
                 """UPDATE pairing_codes SET used_at = ?
-                   WHERE digest = ? AND used_at IS NULL AND expires_at > ?
+                   WHERE digest = ? AND kind = 'device' AND scope IS NULL
+                     AND used_at IS NULL AND expires_at > ?
                    RETURNING user_id""",
                 (now, digest(body.code), now),
             ).fetchone()

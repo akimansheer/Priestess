@@ -83,12 +83,14 @@ def finish(database: Path, job: sqlite3.Row, reply: str | None) -> None:
             return
         reply_id = conn.execute(
             """INSERT INTO messages
-               (conversation_id, device_id, sequence, client_message_id, body, status, role, reply_to_message_id)
-               SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'completed', 'assistant', ?
+               (conversation_id, device_id, sequence, client_message_id, body, status, role,
+                reply_to_message_id, source)
+               SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'completed', 'assistant', ?,
+                      (SELECT source FROM messages WHERE id = ?)
                FROM messages WHERE conversation_id = ?
                RETURNING id""",
             (job["conversation_id"], job["device_id"], uuid.uuid4().hex,
-             reply, job["message_id"], job["conversation_id"]),
+             reply, job["message_id"], job["message_id"], job["conversation_id"]),
         ).fetchone()["id"]
         record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
 

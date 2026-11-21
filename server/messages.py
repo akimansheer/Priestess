@@ -82,8 +82,8 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
             return {"message_id": existing["id"], "status": existing["status"]}
 
         row = conn.execute(
-            """INSERT INTO messages (conversation_id, device_id, sequence, client_message_id, body)
-               SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?
+            """INSERT INTO messages (conversation_id, device_id, sequence, client_message_id, body, source)
+               SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'web'
                FROM messages WHERE conversation_id = ?
                RETURNING id, sequence, status, created_at""",
             (body.conversation_id, device["id"], body.client_message_id, body.text, body.conversation_id),

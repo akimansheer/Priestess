@@ -76,6 +76,13 @@ MIGRATIONS = (
         )""",
         "CREATE INDEX actions_by_device ON device_actions(device_id, id)",
     ),
+    (
+        "ALTER TABLE messages ADD COLUMN source TEXT NOT NULL DEFAULT 'web'",
+        "ALTER TABLE messages ADD COLUMN external_message_id TEXT",
+        "ALTER TABLE users ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai'",
+        "ALTER TABLE pairing_codes ADD COLUMN kind TEXT NOT NULL DEFAULT 'device'",
+        "ALTER TABLE pairing_codes ADD COLUMN scope TEXT",
+    ),
 )
 
 
