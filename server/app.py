@@ -16,9 +16,10 @@ from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
 
 def create_app(
     database: Path, generate: Callable[[ReplyInput], str] = fixed_reply, *,
-    lease_seconds: int = LEASE_SECONDS,
+    lease_seconds: int = LEASE_SECONDS, frontend: Path | None = None,
 ) -> FastAPI:
-    frontend = Path(__file__).resolve().parents[1] / "web" / "dist"
+    if frontend is None:
+        frontend = Path(__file__).resolve().parents[1] / "web" / "dist"
     if not (frontend / "index.html").is_file():
         raise RuntimeError("Frontend build missing. Run npm.cmd ci and npm.cmd run build in web/.")
     router, announce_bootstrap = device_router(database)

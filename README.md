@@ -64,6 +64,15 @@ SQLite 备份接口可以在运行中生成一致的副本。按需替换数据�
 
 ## 开发文档
 
+### 运行后端回归测试
+
+在仓库根目录安装开发依赖后运行 pytest。测试会自建临时数据库和占位页面，不需要先构建前端或启动局域网服务。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
 - [实现方案](实现方案.md)
 - [第一阶段开发切片](第一阶段开发切片.md)
 - [第二阶段开发切片](第二阶段开发切片.md)
