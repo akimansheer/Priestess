@@ -33,8 +33,10 @@ def read_batch(database: Path, user_id: int, device_id: int, cursor: int):
             return "stream.reset", []
         rows = conn.execute(
             """SELECT id, kind, payload FROM events WHERE user_id = ? AND id > ?
+               AND (target_device_id IS NULL OR target_device_id = ?)
+               AND (expires_at IS NULL OR expires_at > unixepoch())
                ORDER BY id LIMIT ?""",
-            (user_id, cursor, BATCH_SIZE),
+            (user_id, cursor, device_id, BATCH_SIZE),
         ).fetchall()
         return None, rows
 

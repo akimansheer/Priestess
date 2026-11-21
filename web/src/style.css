@@ -56,3 +56,21 @@ li button {
   overflow-wrap: anywhere;
   margin-bottom: 0.25rem;
 }
+
+#avatar {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid #514867;
+  border-radius: 1rem;
+  text-align: center;
+  background: radial-gradient(ellipse at center, #49375f, #1b192b 75%);
+}
+
+.avatar-silhouette {
+  width: 7rem;
+  height: 8rem;
+  margin: 0 auto 0.5rem;
+  background:
+    radial-gradient(ellipse 27% 28% at 50% 30%, #cfbfe4 97%, transparent),
+    radial-gradient(ellipse 46% 42% at 50% 95%, #8c79a7 97%, transparent);
+}

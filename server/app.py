@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from .actions import router as actions_router
 from .database import migrate
 from .devices import device_router
 from .events import router as events_router
@@ -39,6 +40,7 @@ def create_app(
     app.include_router(router)
     app.include_router(messages_router)
     app.include_router(events_router)
+    app.include_router(actions_router)
 
     @app.get("/healthz")
     def health() -> dict[str, str | int]:

@@ -63,6 +63,19 @@ MIGRATIONS = (
            WHERE reply_to_message_id IS NOT NULL""",
         "CREATE INDEX jobs_by_status ON jobs(status, id)",
     ),
+    (
+        "ALTER TABLE devices ADD COLUMN avatar_visible INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE events ADD COLUMN target_device_id INTEGER REFERENCES devices(id)",
+        "ALTER TABLE events ADD COLUMN expires_at INTEGER",
+        """CREATE TABLE device_actions (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL REFERENCES devices(id),
+            kind TEXT NOT NULL CHECK (kind IN ('show', 'hide')),
+            expires_at INTEGER NOT NULL,
+            executed_at INTEGER
+        )""",
+        "CREATE INDEX actions_by_device ON device_actions(device_id, id)",
+    ),
 )
 
 

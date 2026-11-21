@@ -14,6 +14,18 @@ interface HistoryEntry {
 
 type ApiRequest = <T>(path: string, options?: RequestInit) => Promise<T>
 
+interface DeviceAction {
+  action_id: number
+}
+
+interface Snapshot {
+  messages: HistoryEntry[]
+  event_cursor: number
+  avatar_visible: boolean
+  avatar_action_id: number
+  actions: DeviceAction[]
+}
+
 let activeChat = 0
 let activeStream: EventSource | undefined
 
@@ -30,6 +42,7 @@ export async function openChat(
   const list = document.querySelector<HTMLOListElement>('#history')!
   const feedback = document.querySelector<HTMLParagraphElement>('#message-feedback')!
   const syncStatus = document.querySelector<HTMLParagraphElement>('#sync-status')!
+  const avatar = document.querySelector<HTMLElement>('#avatar')!
   const { conversation_id } = await api<{ conversation_id: number }>(
     '/api/conversations/default', { method: 'POST' },
   )
@@ -39,13 +52,38 @@ export async function openChat(
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let revision = 0
   let stream: EventSource | undefined
+  let lastApplied = 0
+  let actionQueue = Promise.resolve()
+
+  function applyAction(action: DeviceAction): void {
+    actionQueue = actionQueue.then(async () => {
+      if (chatId !== activeChat || action.action_id <= lastApplied) return
+      const result = await api<{ apply: boolean; avatar_visible?: boolean }>(
+        `/api/actions/${action.action_id}/ack`, { method: 'POST' },
+      )
+      if (!result.apply || chatId !== activeChat || action.action_id < lastApplied) return
+      lastApplied = action.action_id
+      avatar.getAnimations().forEach(animation => animation.cancel())
+      avatar.hidden = !result.avatar_visible
+      if (!avatar.hidden) {
+        avatar.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1 }], {
+          duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450,
+        })
+      }
+    }).catch(() => refreshFromEvents())
+  }
 
   async function renderHistory(): Promise<number> {
     const requestId = ++revision
-    const { messages, event_cursor } = await api<{ messages: HistoryEntry[]; event_cursor: number }>(
+    const { messages, event_cursor, avatar_visible, avatar_action_id, actions } = await api<Snapshot>(
       `/api/conversations/${conversation_id}/history`,
     )
     if (chatId !== activeChat || requestId !== revision) return event_cursor
+    if (avatar_action_id >= lastApplied) {
+      lastApplied = avatar_action_id
+      avatar.hidden = !avatar_visible
+    }
+    actions.forEach(applyAction)
     list.replaceChildren()
     for (const message of messages) {
       const row = document.createElement('li')
@@ -100,6 +138,7 @@ export async function openChat(
     clearTimeout(refreshTimer)
     activeChat++
     chat.hidden = true
+    avatar.hidden = true
     list.replaceChildren()
     input.value = ''
     sessionStorage.removeItem(storageKey)
@@ -127,6 +166,7 @@ export async function openChat(
     for (const kind of ['message.created', 'reply.started', 'reply.completed', 'reply.failed', 'reply.queued']) {
       source.addEventListener(kind, refreshFromEvents)
     }
+    source.addEventListener('device.action', event => applyAction(JSON.parse(event.data)))
     source.addEventListener('device.revoked', revoked)
     source.addEventListener('stream.reset', () => {
       source.close()

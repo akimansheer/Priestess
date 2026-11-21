@@ -18,6 +18,10 @@
           <button type="submit">确认</button>
         </form>
         <p id="current-device" hidden></p>
+        <figure id="avatar" aria-label="Priestess" hidden>
+          <div class="avatar-silhouette" aria-hidden="true"></div>
+          <figcaption>Priestess</figcaption>
+        </figure>
         <section id="chat" aria-labelledby="chat-title" hidden>
           <h2 id="chat-title">私人会话</h2>
           <p id="sync-status" role="status">正在连接同步…</p>
@@ -34,6 +38,7 @@
           <button id="issue-code" type="button">生成配对码</button>
           <p id="pair-code" aria-live="polite"></p>
           <ul id="devices"></ul>
+          <div id="action-results" aria-live="polite"></div>
         </section>
         <p id="feedback" role="status"></p>
       </section>

@@ -9,6 +9,31 @@ const management = document.querySelector<HTMLElement>('#management')!
 const feedback = document.querySelector<HTMLParagraphElement>('#feedback')!
 const list = document.querySelector<HTMLUListElement>('#devices')!
 
+type ActionStatus = 'submitted' | 'executed' | 'expired'
+
+async function control(deviceId: number, name: string, kind: 'show' | 'hide'): Promise<void> {
+  const action = await api<{ action_id: number; status: ActionStatus }>(`/api/devices/${deviceId}/actions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind }),
+  })
+  let state = action.status
+  const label = `${name} · ${kind === 'show' ? '登场' : '隐藏'}`
+  const result = document.createElement('p')
+  document.querySelector('#action-results')!.prepend(result)
+  result.textContent = `${label}：已提交`
+  while (state === 'submitted') {
+    await new Promise(resolve => setTimeout(resolve, 500))
+    try {
+      state = (await api<{ status: ActionStatus }>(`/api/actions/${action.action_id}`)).status
+    } catch (error) {
+      result.textContent = `${label}：无法确认执行结果`
+      throw error
+    }
+  }
+  result.textContent = `${label}：${state === 'executed' ? '已执行' : '已过期'}`
+}
+
 interface Device {
   id: number
   name: string
@@ -42,7 +67,16 @@ async function renderDevices(device: Device): Promise<void> {
     row.textContent = item.name
     if (item.id === device.id) {
       row.textContent += '（当前管理设备）'
-    } else {
+    }
+    for (const [kind, label] of [['show', '登场'], ['hide', '隐藏']] as const) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.setAttribute('aria-label', `${label} ${item.name}`)
+      button.onclick = () => void run(() => control(item.id, item.name, kind))
+      row.append(button)
+    }
+    if (item.id !== device.id) {
       const button = document.createElement('button')
       button.type = 'button'
       button.textContent = '撤销'
@@ -69,6 +103,7 @@ async function renderAccount(): Promise<void> {
     current.hidden = true
     management.hidden = true
     document.querySelector<HTMLElement>('#chat')!.hidden = true
+    document.querySelector<HTMLElement>('#avatar')!.hidden = true
     return
   }
   if (!response.ok) throw new Error('无法读取当前设备')

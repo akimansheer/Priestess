@@ -52,7 +52,19 @@ def history(conversation_id: int, request: Request, device: Device) -> dict:
         cursor = conn.execute(
             "SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?", (device["user_id"],)
         ).fetchone()[0]
-        return {"messages": [dict(row) for row in rows], "event_cursor": cursor}
+        avatar = conn.execute("SELECT avatar_visible FROM devices WHERE id = ?", (device["id"],)).fetchone()
+        applied = conn.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM device_actions WHERE device_id = ? AND executed_at IS NOT NULL",
+            (device["id"],),
+        ).fetchone()[0]
+        actions = conn.execute(
+            """SELECT id AS action_id, kind, expires_at FROM device_actions
+               WHERE device_id = ? AND executed_at IS NULL AND expires_at > unixepoch() ORDER BY id""",
+            (device["id"],),
+        ).fetchall()
+        return {"messages": [dict(row) for row in rows], "event_cursor": cursor,
+                "avatar_visible": bool(avatar["avatar_visible"]), "avatar_action_id": applied,
+                "actions": [dict(row) for row in actions]}
 
 
 @router.post("/messages", status_code=202)
