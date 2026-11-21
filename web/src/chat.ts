@@ -8,11 +8,16 @@ interface HistoryEntry {
   message_id: number
   text: string
   status: string
+  role: 'user' | 'assistant'
+  reply_to_message_id: number | null
 }
 
 type ApiRequest = <T>(path: string, options?: RequestInit) => Promise<T>
 
+let activeChat = 0
+
 export async function openChat(deviceId: number, api: ApiRequest): Promise<void> {
+  const chatId = ++activeChat
   const chat = document.querySelector<HTMLElement>('#chat')!
   const form = document.querySelector<HTMLFormElement>('#message-form')!
   const input = document.querySelector<HTMLTextAreaElement>('#message-text')!
@@ -26,21 +31,57 @@ export async function openChat(deviceId: number, api: ApiRequest): Promise<void>
   const storageKey = `priestess:submission:${deviceId}:${conversation_id}`
   const saved = sessionStorage.getItem(storageKey)
   let pending: Submission | null = saved ? JSON.parse(saved) : null
+  let poll: ReturnType<typeof setTimeout> | undefined
+  let revision = 0
 
   async function renderHistory(): Promise<void> {
+    const requestId = ++revision
+    clearTimeout(poll)
     const { messages } = await api<{ messages: HistoryEntry[] }>(
       `/api/conversations/${conversation_id}/history`,
     )
+    if (chatId !== activeChat || requestId !== revision) return
     list.replaceChildren()
     for (const message of messages) {
       const row = document.createElement('li')
       row.dataset.messageId = String(message.message_id)
+      if (message.reply_to_message_id !== null) {
+        row.dataset.replyTo = String(message.reply_to_message_id)
+      }
       const text = document.createElement('p')
       text.textContent = message.text
       const label = document.createElement('small')
-      label.textContent = message.status === 'pending' ? '待处理' : message.status
+      const state: Record<string, string> = {
+        pending: '待处理', running: '正在回复', failed: '回复失败', completed: '已回复',
+      }
+      label.textContent = message.role === 'assistant' ? 'Priestess' : `你 · ${state[message.status] ?? message.status}`
       row.append(text, label)
+      if (message.status === 'failed') {
+        const retry = document.createElement('button')
+        retry.type = 'button'
+        retry.textContent = '重试回复'
+        retry.onclick = async () => {
+          retry.disabled = true
+          try {
+            await api(`/api/messages/${message.message_id}/retry`, { method: 'POST' })
+            await renderHistory()
+          } catch (error) {
+            feedback.textContent = String(error)
+          } finally {
+            retry.disabled = false
+          }
+        }
+        row.append(retry)
+      }
       list.append(row)
+    }
+    if (messages.some(message => message.status === 'pending' || message.status === 'running')) {
+      poll = setTimeout(() => {
+        if (chatId !== activeChat || chat.hidden) return
+        void renderHistory().catch(() => {
+          feedback.textContent = '暂时无法更新回复，请刷新记录。'
+        })
+      }, 700)
     }
   }
 

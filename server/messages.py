@@ -44,7 +44,8 @@ def history(conversation_id: int, request: Request, device: Device) -> dict:
     with connect(request.app.state.database) as conn:
         require_conversation(conn, conversation_id, device)
         rows = conn.execute(
-            """SELECT id AS message_id, sequence, body AS text, status, created_at
+            """SELECT id AS message_id, sequence, body AS text, status, created_at,
+                      role, reply_to_message_id
                FROM messages WHERE conversation_id = ? ORDER BY sequence""",
             (conversation_id,),
         )
@@ -76,7 +77,7 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
             (body.conversation_id, device["id"], body.client_message_id, body.text, body.conversation_id),
         ).fetchone()
         conn.execute("INSERT INTO jobs (message_id) VALUES (?)", (row["id"],))
-        event = {"message_id": row["id"], "sequence": row["sequence"], "text": body.text,
+        event = {"message_id": row["id"], "sequence": row["sequence"], "text": body.text, "role": "user",
                  "status": row["status"], "created_at": row["created_at"]}
         conn.execute(
             """INSERT INTO events (user_id, conversation_id, kind, payload)
@@ -84,3 +85,29 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
             (device["user_id"], body.conversation_id, json.dumps(event, ensure_ascii=False)),
         )
         return {"message_id": row["id"], "status": row["status"]}
+
+
+@router.post("/messages/{message_id}/retry", status_code=202)
+def retry(message_id: int, request: Request, device: Device) -> dict:
+    with connect(request.app.state.database, write=True) as conn:
+        row = conn.execute(
+            """SELECT messages.status, messages.conversation_id FROM messages
+               JOIN conversations ON conversations.id = messages.conversation_id
+               WHERE messages.id = ? AND conversations.user_id = ? AND messages.role = 'user'""",
+            (message_id, device["user_id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "消息不存在")
+        if row["status"] == "completed":
+            raise HTTPException(409, "消息已有回复")
+        if row["status"] == "failed":
+            conn.execute("UPDATE jobs SET status = 'pending', lease_expires_at = NULL WHERE message_id = ?",
+                         (message_id,))
+            conn.execute("UPDATE messages SET status = 'pending' WHERE id = ?", (message_id,))
+            conn.execute(
+                """INSERT INTO events (user_id, conversation_id, kind, payload)
+                   VALUES (?, ?, 'reply.queued', ?)""",
+                (device["user_id"], row["conversation_id"], json.dumps({"message_id": message_id})),
+            )
+            return {"message_id": message_id, "status": "pending"}
+        return {"message_id": message_id, "status": row["status"]}

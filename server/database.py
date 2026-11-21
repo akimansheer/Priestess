@@ -56,6 +56,13 @@ MIGRATIONS = (
         )""",
         "CREATE INDEX events_by_user ON events(user_id, id)",
     ),
+    (
+        "ALTER TABLE messages ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
+        "ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER REFERENCES messages(id)",
+        """CREATE UNIQUE INDEX one_reply_per_message ON messages(reply_to_message_id)
+           WHERE reply_to_message_id IS NOT NULL""",
+        "CREATE INDEX jobs_by_status ON jobs(status, id)",
+    ),
 )
 
 
