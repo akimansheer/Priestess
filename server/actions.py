@@ -20,7 +20,7 @@ class ActionSubmission(BaseModel):
 def create_action(device_id: int, body: ActionSubmission, request: Request, device: Device) -> dict:
     if not device["is_admin"]:
         raise HTTPException(403, "需要管理设备")
-    with connect(request.app.state.database, write=True) as conn:
+    with connect(request.app.state.database, write=True, on_commit=request.app.state.events.wake) as conn:
         if conn.execute(
             "SELECT 1 FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
             (device_id, device["user_id"]),

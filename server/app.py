@@ -7,9 +7,10 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from .actions import router as actions_router
-from .database import migrate
+from .database import connect, migrate
 from .devices import device_router
-from .events import router as events_router
+from .event_store import prune
+from .events import EventDispatcher, router as events_router
 from .messages import router as messages_router
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
 
@@ -27,14 +28,23 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.schema_version = migrate(database)
+        prune(database)
+        with connect(database) as conn:
+            cursor = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+        dispatcher = app.state.events = EventDispatcher(database, cursor)
+        dispatch_task = asyncio.create_task(dispatcher.run())
         announce_bootstrap()
         stop = asyncio.Event()
-        worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds))
+        worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds, dispatcher.wake))
         try:
             yield
         finally:
             stop.set()
-            await worker
+            try:
+                await worker
+            finally:
+                dispatcher.stop()
+                await dispatch_task
 
     app = FastAPI(title="Priestess", lifespan=lifespan)
     app.state.database = database

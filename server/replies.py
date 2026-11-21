@@ -34,7 +34,9 @@ def record_event(conn: sqlite3.Connection, job: sqlite3.Row, kind: str, payload:
     )
 
 
-def claim(database: Path, lease_seconds: int = LEASE_SECONDS) -> sqlite3.Row | None:
+def claim(
+    database: Path, lease_seconds: int = LEASE_SECONDS, on_event: Callable[[], None] | None = None,
+) -> sqlite3.Row | None:
     with connect(database, write=True) as conn:
         job = conn.execute(
             """SELECT j.id, j.attempts + 1 AS attempt, j.message_id, m.conversation_id,
@@ -64,12 +66,16 @@ def claim(database: Path, lease_seconds: int = LEASE_SECONDS) -> sqlite3.Row | N
         )
         conn.execute("UPDATE messages SET status = 'running' WHERE id = ?", (job["message_id"],))
         record_event(conn, job, "reply.started", {"message_id": job["message_id"]})
-        return job
+    if on_event is not None:
+        on_event()
+    return job
 
 
-def finish(database: Path, job: sqlite3.Row, reply: str | None) -> None:
+def finish(
+    database: Path, job: sqlite3.Row, reply: str | None, on_event: Callable[[], None] | None = None,
+) -> None:
     status = "failed" if reply is None else "completed"
-    with connect(database, write=True) as conn:
+    with connect(database, write=True, on_commit=on_event) as conn:
         changed = conn.execute(
             """UPDATE jobs SET status = ?, lease_expires_at = NULL
                WHERE id = ? AND attempts = ? AND status = 'running' AND lease_expires_at > unixepoch()""",
@@ -95,8 +101,11 @@ def finish(database: Path, job: sqlite3.Row, reply: str | None) -> None:
         record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
 
 
-def process_next(database: Path, generate: Callable[[ReplyInput], str], lease_seconds: int) -> bool:
-    job = claim(database, lease_seconds)
+def process_next(
+    database: Path, generate: Callable[[ReplyInput], str], lease_seconds: int,
+    on_event: Callable[[], None] | None = None,
+) -> bool:
+    job = claim(database, lease_seconds, on_event)
     if job is None:
         return False
     try:
@@ -104,16 +113,17 @@ def process_next(database: Path, generate: Callable[[ReplyInput], str], lease_se
     except Exception:
         logger.warning("Reply generation failed for message %s", job["message_id"])
         reply = None
-    finish(database, job, reply)
+    finish(database, job, reply, on_event)
     return True
 
 
 async def run_worker(
-    database: Path, generate: Callable[[ReplyInput], str], stop: asyncio.Event, lease_seconds: int
+    database: Path, generate: Callable[[ReplyInput], str], stop: asyncio.Event, lease_seconds: int,
+    on_event: Callable[[], None],
 ) -> None:
     while not stop.is_set():
         try:
-            if await asyncio.to_thread(process_next, database, generate, lease_seconds):
+            if await asyncio.to_thread(process_next, database, generate, lease_seconds, on_event):
                 continue
         except sqlite3.Error:
             logger.exception("Reply worker database operation failed")

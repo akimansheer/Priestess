@@ -1,44 +1,112 @@
 import asyncio
+import logging
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from .database import connect
+from .event_store import BATCH_SIZE, prune, read_live_batch, replay
 from .messages import Device
 
 router = APIRouter(prefix="/api")
-REPLAY_LIMIT = 1000
-BATCH_SIZE = 100
-POLL_SECONDS = 0.4
-HEARTBEAT_POLLS = 25
+POLL_SECONDS = 2.5
+HEARTBEAT_SECONDS = 10
+PRUNE_INTERVAL = 3600
+QUEUE_SIZE = 256
+logger = logging.getLogger(__name__)
 
 
-def read_batch(database: Path, user_id: int, device_id: int, cursor: int):
-    with connect(database) as conn:
-        active = conn.execute(
-            "SELECT 1 FROM devices WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
-            (device_id, user_id),
-        ).fetchone()
-        if not active:
-            return "device.revoked", []
-        latest = conn.execute(
-            "SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?", (user_id,),
-        ).fetchone()[0]
-        floor = conn.execute(
-            "SELECT id FROM events WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?",
-            (user_id, REPLAY_LIMIT),
-        ).fetchone()
-        if cursor > latest or (floor and cursor < floor["id"]):
-            return "stream.reset", []
-        rows = conn.execute(
-            """SELECT id, kind, payload FROM events WHERE user_id = ? AND id > ?
-               AND (target_device_id IS NULL OR target_device_id = ?)
-               AND (expires_at IS NULL OR expires_at > unixepoch())
-               ORDER BY id LIMIT ?""",
-            (user_id, cursor, device_id, BATCH_SIZE),
-        ).fetchall()
-        return None, rows
+@dataclass(eq=False)
+class Subscriber:
+    user_id: int
+    device_id: int
+    queue: asyncio.Queue[sqlite3.Row | str]
+
+    def close(self, reason: str) -> None:
+        while not self.queue.empty():
+            self.queue.get_nowait()
+        self.queue.put_nowait(reason)
+
+
+class EventDispatcher:
+    def __init__(self, database: Path, cursor: int):
+        self.database = database
+        self.cursor = cursor
+        self.loop = asyncio.get_running_loop()
+        self.changed = asyncio.Event()
+        self.subscribers: set[Subscriber] = set()
+        self.stopping = False
+
+    def wake(self) -> None:
+        self.loop.call_soon_threadsafe(self.changed.set)
+
+    @contextmanager
+    def subscribe(self, user_id: int, device_id: int) -> Iterator[Subscriber]:
+        subscriber = Subscriber(user_id, device_id, asyncio.Queue(maxsize=QUEUE_SIZE))
+        self.subscribers.add(subscriber)
+        try:
+            yield subscriber
+        finally:
+            self.subscribers.discard(subscriber)
+
+    def close_subscriber(self, subscriber: Subscriber, reason: str) -> None:
+        subscriber.close(reason)
+        self.subscribers.discard(subscriber)
+
+    def stop(self) -> None:
+        self.stopping = True
+        self.changed.set()
+        for subscriber in tuple(self.subscribers):
+            self.close_subscriber(subscriber, "close")
+
+    async def run(self) -> None:
+        next_prune = self.loop.time() + PRUNE_INTERVAL
+        while not self.stopping:
+            try:
+                await asyncio.wait_for(self.changed.wait(), timeout=POLL_SECONDS)
+            except TimeoutError:
+                pass
+            if self.stopping:
+                break
+            self.changed.clear()
+            try:
+                if self.loop.time() >= next_prune:
+                    next_prune = self.loop.time() + PRUNE_INTERVAL
+                    await asyncio.to_thread(prune, self.database)
+                await self.dispatch()
+            except sqlite3.Error:
+                logger.exception("Event dispatch or retention failed")
+
+    async def dispatch(self) -> None:
+        while not self.stopping:
+            checked = tuple(self.subscribers)
+            active, rows = await asyncio.to_thread(read_live_batch, self.database, self.cursor)
+            for subscriber in checked:
+                if subscriber in self.subscribers and subscriber.device_id not in active:
+                    self.close_subscriber(subscriber, "device.revoked")
+            for row in rows:
+                self.cursor = row["id"]
+                if not row["deliverable"]:
+                    continue
+                for subscriber in tuple(self.subscribers):
+                    if subscriber.user_id != row["user_id"] or row["target_device_id"] not in (
+                        None, subscriber.device_id,
+                    ):
+                        continue
+                    try:
+                        subscriber.queue.put_nowait(row)
+                    except asyncio.QueueFull:
+                        self.close_subscriber(subscriber, "close")
+            if len(rows) < BATCH_SIZE:
+                return
+
+
+def format_event(row: sqlite3.Row) -> str:
+    return f"id: {row['id']}\nevent: {row['kind']}\ndata: {row['payload']}\n\n"
 
 
 @router.get("/events")
@@ -52,26 +120,34 @@ async def stream_events(request: Request, device: Device, after: str = "0"):
 
     async def stream():
         nonlocal cursor
-        yield "retry: 1000\n\n"
-        idle_polls = 0
-        while not await request.is_disconnected():
-            control, rows = await asyncio.to_thread(
-                read_batch, request.app.state.database, device["user_id"], device["id"], cursor,
-            )
-            if control:
-                yield f"event: {control}\ndata: {{}}\n\n"
-                return
-            if rows:
-                idle_polls = 0
+        dispatcher = request.app.state.events
+        with dispatcher.subscribe(device["user_id"], device["id"]) as subscriber:
+            yield "retry: 1000\n\n"
+            while True:
+                control, rows = await asyncio.to_thread(
+                    replay, dispatcher.database, device["user_id"], device["id"], cursor,
+                )
+                if control:
+                    yield f"event: {control}\ndata: {{}}\n\n"
+                    return
                 for row in rows:
                     cursor = row["id"]
-                    yield f"id: {cursor}\nevent: {row['kind']}\ndata: {row['payload']}\n\n"
-                continue
-            idle_polls += 1
-            if idle_polls >= HEARTBEAT_POLLS:
-                yield ": heartbeat\n\n"
-                idle_polls = 0
-            await asyncio.sleep(POLL_SECONDS)
+                    yield format_event(row)
+                if len(rows) < BATCH_SIZE:
+                    break
+            while True:
+                try:
+                    row = await asyncio.wait_for(subscriber.queue.get(), HEARTBEAT_SECONDS)
+                except TimeoutError:
+                    yield ": heartbeat\n\n"
+                    continue
+                if isinstance(row, str):
+                    if row != "close":
+                        yield f"event: {row}\ndata: {{}}\n\n"
+                    return
+                if row["id"] > cursor:
+                    cursor = row["id"]
+                    yield format_event(row)
 
     return StreamingResponse(
         stream(), media_type="text/event-stream",

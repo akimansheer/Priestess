@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from .database import connect
 from .devices import require_device
+from .event_store import bounds
 
 router = APIRouter(prefix="/api")
 Device = Annotated[sqlite3.Row, Depends(require_device)]
@@ -49,9 +50,7 @@ def history(conversation_id: int, request: Request, device: Device) -> dict:
                FROM messages WHERE conversation_id = ? ORDER BY sequence""",
             (conversation_id,),
         )
-        cursor = conn.execute(
-            "SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?", (device["user_id"],)
-        ).fetchone()[0]
+        _, cursor = bounds(conn, device["user_id"])
         avatar = conn.execute("SELECT avatar_visible FROM devices WHERE id = ?", (device["id"],)).fetchone()
         applied = conn.execute(
             "SELECT COALESCE(MAX(id), 0) FROM device_actions WHERE device_id = ? AND executed_at IS NOT NULL",
@@ -69,7 +68,7 @@ def history(conversation_id: int, request: Request, device: Device) -> dict:
 
 @router.post("/messages", status_code=202)
 def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
-    with connect(request.app.state.database, write=True) as conn:
+    with connect(request.app.state.database, write=True, on_commit=request.app.state.events.wake) as conn:
         require_conversation(conn, body.conversation_id, device)
         existing = conn.execute(
             """SELECT id, body, status FROM messages
@@ -101,7 +100,7 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
 
 @router.post("/messages/{message_id}/retry", status_code=202)
 def retry(message_id: int, request: Request, device: Device) -> dict:
-    with connect(request.app.state.database, write=True) as conn:
+    with connect(request.app.state.database, write=True, on_commit=request.app.state.events.wake) as conn:
         row = conn.execute(
             """SELECT messages.status, messages.conversation_id FROM messages
                JOIN conversations ON conversations.id = messages.conversation_id

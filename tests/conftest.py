@@ -38,10 +38,10 @@ def session(harness):
         yield instance
 
 
-def pair(client):
+def pair(client, name="peer"):
     code = client.post("/api/pairing-codes").json()["code"]
     with closing(TestClient(client.app)) as peer:
-        response = peer.post("/api/devices/pair", json={"code": code, "name": "peer"})
+        response = peer.post("/api/devices/pair", json={"code": code, "name": name})
         assert response.status_code == 201
         return response.json()["id"], f"{COOKIE}={peer.cookies.get(COOKIE)}"
 

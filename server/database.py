@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing, contextmanager
+from collections.abc import Callable
 from pathlib import Path
 
 MIGRATIONS = (
@@ -83,16 +84,24 @@ MIGRATIONS = (
         "ALTER TABLE pairing_codes ADD COLUMN kind TEXT NOT NULL DEFAULT 'device'",
         "ALTER TABLE pairing_codes ADD COLUMN scope TEXT",
     ),
+    (
+        """CREATE TABLE event_watermarks (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id),
+            pruned_through INTEGER NOT NULL
+        )""",
+    ),
 )
 
 
 @contextmanager
-def connect(database: Path, *, write: bool = False):
+def connect(database: Path, *, write: bool = False, on_commit: Callable[[], None] | None = None):
     with closing(sqlite3.connect(database)) as conn, conn:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield conn
+    if on_commit is not None:
+        on_commit()
 
 
 def migrate(path: Path) -> int:

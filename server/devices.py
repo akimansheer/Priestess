@@ -123,10 +123,10 @@ def device_router(database: Path) -> tuple[APIRouter, Callable[[], None]]:
             return enroll(conn, row["user_id"], body.name, False, request, response)
 
     @router.delete("/devices/{device_id}", status_code=204)
-    def revoke(device_id: int, device: sqlite3.Row = Depends(require_admin)) -> Response:
+    def revoke(device_id: int, request: Request, device: sqlite3.Row = Depends(require_admin)) -> Response:
         if device_id == device["id"]:
             raise HTTPException(409, "当前管理设备不能撤销自身")
-        with connect(database, write=True) as conn:
+        with connect(database, write=True, on_commit=request.app.state.events.wake) as conn:
             changed = conn.execute(
                 """UPDATE devices SET revoked_at = ?
                    WHERE id = ? AND user_id = ? AND revoked_at IS NULL""",
