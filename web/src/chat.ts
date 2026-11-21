@@ -15,8 +15,12 @@ interface HistoryEntry {
 type ApiRequest = <T>(path: string, options?: RequestInit) => Promise<T>
 
 let activeChat = 0
+let activeStream: EventSource | undefined
 
-export async function openChat(deviceId: number, api: ApiRequest): Promise<void> {
+export async function openChat(
+  deviceId: number, api: ApiRequest, onRevoked: () => Promise<void>,
+): Promise<void> {
+  activeStream?.close()
   const chatId = ++activeChat
   const chat = document.querySelector<HTMLElement>('#chat')!
   const form = document.querySelector<HTMLFormElement>('#message-form')!
@@ -25,22 +29,23 @@ export async function openChat(deviceId: number, api: ApiRequest): Promise<void>
   const refresh = document.querySelector<HTMLButtonElement>('#refresh-history')!
   const list = document.querySelector<HTMLOListElement>('#history')!
   const feedback = document.querySelector<HTMLParagraphElement>('#message-feedback')!
+  const syncStatus = document.querySelector<HTMLParagraphElement>('#sync-status')!
   const { conversation_id } = await api<{ conversation_id: number }>(
     '/api/conversations/default', { method: 'POST' },
   )
   const storageKey = `priestess:submission:${deviceId}:${conversation_id}`
   const saved = sessionStorage.getItem(storageKey)
   let pending: Submission | null = saved ? JSON.parse(saved) : null
-  let poll: ReturnType<typeof setTimeout> | undefined
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let revision = 0
+  let stream: EventSource | undefined
 
-  async function renderHistory(): Promise<void> {
+  async function renderHistory(): Promise<number> {
     const requestId = ++revision
-    clearTimeout(poll)
-    const { messages } = await api<{ messages: HistoryEntry[] }>(
+    const { messages, event_cursor } = await api<{ messages: HistoryEntry[]; event_cursor: number }>(
       `/api/conversations/${conversation_id}/history`,
     )
-    if (chatId !== activeChat || requestId !== revision) return
+    if (chatId !== activeChat || requestId !== revision) return event_cursor
     list.replaceChildren()
     for (const message of messages) {
       const row = document.createElement('li')
@@ -75,14 +80,60 @@ export async function openChat(deviceId: number, api: ApiRequest): Promise<void>
       }
       list.append(row)
     }
-    if (messages.some(message => message.status === 'pending' || message.status === 'running')) {
-      poll = setTimeout(() => {
-        if (chatId !== activeChat || chat.hidden) return
-        void renderHistory().catch(() => {
-          feedback.textContent = '暂时无法更新回复，请刷新记录。'
-        })
-      }, 700)
+    return event_cursor
+  }
+
+  function refreshFromEvents(): void {
+    if (refreshTimer !== undefined) return
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined
+      if (chatId !== activeChat || chat.hidden) return
+      void renderHistory().catch(() => {
+        if (chatId === activeChat && !chat.hidden) refreshFromEvents()
+      })
+    }, 250)
+  }
+
+  function revoked(): void {
+    stream?.close()
+    stream = undefined
+    clearTimeout(refreshTimer)
+    activeChat++
+    chat.hidden = true
+    list.replaceChildren()
+    input.value = ''
+    sessionStorage.removeItem(storageKey)
+    void onRevoked()
+  }
+
+  async function connectFromSnapshot(): Promise<void> {
+    syncStatus.textContent = '正在连接同步…'
+    const cursor = await renderHistory()
+    if (chatId !== activeChat) return
+    stream?.close()
+    const source = new EventSource(`/api/events?after=${cursor}`)
+    stream = activeStream = source
+    source.onopen = () => {
+      syncStatus.textContent = '实时同步已连接'
     }
+    source.onerror = () => {
+      if (source !== stream) return
+      syncStatus.textContent = '同步连接已中断'
+      if (source.readyState !== EventSource.CLOSED) return
+      void fetch('/api/devices/me', { cache: 'no-store' }).then(response => {
+        if (response.status === 401 && source === stream) revoked()
+      }).catch(() => undefined)
+    }
+    for (const kind of ['message.created', 'reply.started', 'reply.completed', 'reply.failed', 'reply.queued']) {
+      source.addEventListener(kind, refreshFromEvents)
+    }
+    source.addEventListener('device.revoked', revoked)
+    source.addEventListener('stream.reset', () => {
+      source.close()
+      void connectFromSnapshot().catch(() => {
+        syncStatus.textContent = '同步恢复失败，请刷新记录。'
+      })
+    })
   }
 
   if (pending) input.value = pending.text
@@ -92,7 +143,8 @@ export async function openChat(deviceId: number, api: ApiRequest): Promise<void>
 
   refresh.onclick = async () => {
     try {
-      await renderHistory()
+      if (!stream || stream.readyState === EventSource.CLOSED) await connectFromSnapshot()
+      else await renderHistory()
       feedback.textContent = ''
     } catch (error) {
       feedback.textContent = String(error)
@@ -140,5 +192,5 @@ export async function openChat(deviceId: number, api: ApiRequest): Promise<void>
       send.textContent = pending ? '重试发送' : '发送'
     }
   }
-  await renderHistory()
+  await connectFromSnapshot()
 }

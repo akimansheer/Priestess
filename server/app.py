@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .database import migrate
 from .devices import device_router
+from .events import router as events_router
 from .messages import router as messages_router
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
 
@@ -37,6 +38,7 @@ def create_app(
     app.state.database = database
     app.include_router(router)
     app.include_router(messages_router)
+    app.include_router(events_router)
 
     @app.get("/healthz")
     def health() -> dict[str, str | int]:

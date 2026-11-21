@@ -78,7 +78,7 @@ async function renderAccount(): Promise<void> {
   current.textContent = `当前设备：${device.name}`
   management.hidden = !device.is_admin
   if (device.is_admin) await renderDevices(device)
-  await openChat(device.id, api)
+  await openChat(device.id, api, () => run(renderAccount))
 }
 
 form.onsubmit = (event) => {
