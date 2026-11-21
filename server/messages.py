@@ -1,0 +1,86 @@
+import json
+import sqlite3
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, StringConstraints
+
+from .database import connect
+from .devices import require_device
+
+router = APIRouter(prefix="/api")
+Device = Annotated[sqlite3.Row, Depends(require_device)]
+
+
+class MessageSubmission(BaseModel):
+    conversation_id: Annotated[int, Field(gt=0)]
+    client_message_id: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+
+
+def require_conversation(conn: sqlite3.Connection, conversation_id: int, device: sqlite3.Row) -> None:
+    if conn.execute(
+        "SELECT 1 FROM conversations WHERE id = ? AND user_id = ?",
+        (conversation_id, device["user_id"]),
+    ).fetchone() is None:
+        raise HTTPException(404, "会话不存在")
+
+
+@router.post("/conversations/default")
+def default_conversation(request: Request, device: Device) -> dict:
+    database: Path = request.app.state.database
+    with connect(database, write=True) as conn:
+        conn.execute(
+            "INSERT INTO conversations (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+            (device["user_id"],),
+        )
+        row = conn.execute("SELECT id FROM conversations WHERE user_id = ?", (device["user_id"],)).fetchone()
+        return {"conversation_id": row["id"]}
+
+
+@router.get("/conversations/{conversation_id}/history")
+def history(conversation_id: int, request: Request, device: Device) -> dict:
+    with connect(request.app.state.database) as conn:
+        require_conversation(conn, conversation_id, device)
+        rows = conn.execute(
+            """SELECT id AS message_id, sequence, body AS text, status, created_at
+               FROM messages WHERE conversation_id = ? ORDER BY sequence""",
+            (conversation_id,),
+        )
+        cursor = conn.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?", (device["user_id"],)
+        ).fetchone()[0]
+        return {"messages": [dict(row) for row in rows], "event_cursor": cursor}
+
+
+@router.post("/messages", status_code=202)
+def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
+    with connect(request.app.state.database, write=True) as conn:
+        require_conversation(conn, body.conversation_id, device)
+        existing = conn.execute(
+            """SELECT id, body, status FROM messages
+               WHERE conversation_id = ? AND client_message_id = ?""",
+            (body.conversation_id, body.client_message_id),
+        ).fetchone()
+        if existing:
+            if existing["body"] != body.text:
+                raise HTTPException(409, "同一消息 ID 不能提交不同正文")
+            return {"message_id": existing["id"], "status": existing["status"]}
+
+        row = conn.execute(
+            """INSERT INTO messages (conversation_id, device_id, sequence, client_message_id, body)
+               SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?
+               FROM messages WHERE conversation_id = ?
+               RETURNING id, sequence, status, created_at""",
+            (body.conversation_id, device["id"], body.client_message_id, body.text, body.conversation_id),
+        ).fetchone()
+        conn.execute("INSERT INTO jobs (message_id) VALUES (?)", (row["id"],))
+        event = {"message_id": row["id"], "sequence": row["sequence"], "text": body.text,
+                 "status": row["status"], "created_at": row["created_at"]}
+        conn.execute(
+            """INSERT INTO events (user_id, conversation_id, kind, payload)
+               VALUES (?, ?, 'message.created', ?)""",
+            (device["user_id"], body.conversation_id, json.dumps(event, ensure_ascii=False)),
+        )
+        return {"message_id": row["id"], "status": row["status"]}

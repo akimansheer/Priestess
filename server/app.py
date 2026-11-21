@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .database import migrate
 from .devices import device_router
+from .messages import router as messages_router
 
 
 def create_app(database: Path) -> FastAPI:
@@ -21,7 +22,9 @@ def create_app(database: Path) -> FastAPI:
         yield
 
     app = FastAPI(title="Priestess", lifespan=lifespan)
+    app.state.database = database
     app.include_router(router)
+    app.include_router(messages_router)
 
     @app.get("/healthz")
     def health() -> dict[str, str | int]:

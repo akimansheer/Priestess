@@ -18,6 +18,16 @@
           <button type="submit">确认</button>
         </form>
         <p id="current-device" hidden></p>
+        <section id="chat" aria-labelledby="chat-title" hidden>
+          <h2 id="chat-title">私人会话</h2>
+          <button id="refresh-history" type="button">刷新记录</button>
+          <ol id="history" aria-live="polite"></ol>
+          <form id="message-form">
+            <label>消息 <textarea id="message-text" required maxlength="8000"></textarea></label>
+            <button id="send-message" type="submit">发送</button>
+          </form>
+          <p id="message-feedback" role="status"></p>
+        </section>
         <section id="management" aria-labelledby="devices-title" hidden>
           <h2 id="devices-title">设备管理</h2>
           <button id="issue-code" type="button">生成配对码</button>

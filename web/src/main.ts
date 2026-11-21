@@ -1,4 +1,5 @@
 import './style.css'
+import { openChat } from './chat'
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!
 const account = document.querySelector<HTMLElement>('#account')!
@@ -67,6 +68,7 @@ async function renderAccount(): Promise<void> {
     form.hidden = false
     current.hidden = true
     management.hidden = true
+    document.querySelector<HTMLElement>('#chat')!.hidden = true
     return
   }
   if (!response.ok) throw new Error('无法读取当前设备')
@@ -76,6 +78,7 @@ async function renderAccount(): Promise<void> {
   current.textContent = `当前设备：${device.name}`
   management.hidden = !device.is_admin
   if (device.is_admin) await renderDevices(device)
+  await openChat(device.id, api)
 }
 
 form.onsubmit = (event) => {

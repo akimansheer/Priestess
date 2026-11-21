@@ -1,5 +1,5 @@
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 MIGRATIONS = (
@@ -22,7 +22,50 @@ MIGRATIONS = (
             used_at INTEGER
         )""",
     ),
+    (
+        """CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL UNIQUE REFERENCES users(id)
+        )""",
+        """CREATE TABLE messages (
+            id INTEGER PRIMARY KEY,
+            conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+            device_id INTEGER NOT NULL REFERENCES devices(id),
+            sequence INTEGER NOT NULL,
+            client_message_id TEXT NOT NULL,
+            body TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+            UNIQUE (conversation_id, sequence),
+            UNIQUE (conversation_id, client_message_id)
+        )""",
+        """CREATE TABLE jobs (
+            id INTEGER PRIMARY KEY,
+            message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id),
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            lease_expires_at INTEGER
+        )""",
+        """CREATE TABLE events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+            kind TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )""",
+        "CREATE INDEX events_by_user ON events(user_id, id)",
+    ),
 )
+
+
+@contextmanager
+def connect(database: Path, *, write: bool = False):
+    with closing(sqlite3.connect(database)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        yield conn
 
 
 def migrate(path: Path) -> int:
