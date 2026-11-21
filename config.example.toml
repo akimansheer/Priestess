@@ -4,3 +4,12 @@ port = 8000
 
 [database]
 path = "data/priestess.sqlite3"
+
+[model]
+provider = "fixed"
+name = "deepseek-flash"
+persona_version = "priestess-v1"
+recent_turns = 8
+context_chars = 16000
+max_tokens = 512
+timeout_seconds = 30

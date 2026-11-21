@@ -31,6 +31,12 @@ Copy-Item config.example.toml config.toml
 
 登录后，私人会话可以提交文字和查看历史。当前使用固定回复「我收到你的消息了。」。网页在等待回复时自动查询结果，回复失败时可点对应消息的「重试回复」。另一台已配对设备可点「刷新记录」查看同一会话。提交结果未知时，原浏览器标签可在刷新后使用「重试发送」，继续沿用原消息 ID。
 
+## 启用 DeepSeek
+
+将 `config.example.toml` 的 `[model]` 段称复制到本地 `config.toml`，把 `provider` 改成 `"deepseek"`。在启动服务的 PowerShell 会话中设置 `DEEPSEEK_API_KEY`，再重启服务。密钥保留在主机环境变量中。没有配置时可继续使用默认的 `fixed` 提供方。
+
+默认调用 `deepseek-flash`，使用 [Priestess v1 人格卡](server/personas/priestess-v1.md)、近期对话和从较早用户消息提取的简短摘要。`context_chars` 限制输入消息内容的字符总量，`max_tokens` 限制模型输出。鉴权或请求失败时，原消息仍保留，可从对应消息重试。[DeepSeek Chat Completions 文档](https://api-docs.deepseek.com/api/create-chat-completion/)
+
 ## 手机访问
 
 将 `config.toml` 中的 `host` 改为主机的 Wi-Fi IPv4 地址并重启。手机接入同一 Wi-Fi，在浏览器打开 `http://主机IP:8000/`。如果本机可以访问而手机无法连接，检查 Windows 防火墙是否允许所用端口的专用网络入站，以及路由器是否隔离无线客户端。步骤 01 还没有终端配对，默认配置只监听本机。

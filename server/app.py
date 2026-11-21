@@ -9,10 +9,13 @@ from fastapi.staticfiles import StaticFiles
 from .database import migrate
 from .devices import device_router
 from .messages import router as messages_router
-from .replies import fixed_reply, run_worker
+from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
 
 
-def create_app(database: Path, generate: Callable[[str], str] = fixed_reply) -> FastAPI:
+def create_app(
+    database: Path, generate: Callable[[ReplyInput], str] = fixed_reply, *,
+    lease_seconds: int = LEASE_SECONDS,
+) -> FastAPI:
     frontend = Path(__file__).resolve().parents[1] / "web" / "dist"
     if not (frontend / "index.html").is_file():
         raise RuntimeError("Frontend build missing. Run npm.cmd ci and npm.cmd run build in web/.")
@@ -23,7 +26,7 @@ def create_app(database: Path, generate: Callable[[str], str] = fixed_reply) -> 
         app.state.schema_version = migrate(database)
         announce_bootstrap()
         stop = asyncio.Event()
-        worker = asyncio.create_task(run_worker(database, generate, stop))
+        worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds))
         try:
             yield
         finally:

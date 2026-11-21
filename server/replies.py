@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from .database import connect
@@ -14,7 +15,15 @@ FIXED_REPLY = "我收到你的消息了。"
 logger = logging.getLogger(__name__)
 
 
-def fixed_reply(_: str) -> str:
+@dataclass(frozen=True)
+class ReplyInput:
+    database: Path
+    conversation_id: int
+    message_id: int
+    text: str
+
+
+def fixed_reply(_: ReplyInput) -> str:
     return FIXED_REPLY
 
 
@@ -25,7 +34,7 @@ def record_event(conn: sqlite3.Connection, job: sqlite3.Row, kind: str, payload:
     )
 
 
-def claim(database: Path) -> sqlite3.Row | None:
+def claim(database: Path, lease_seconds: int = LEASE_SECONDS) -> sqlite3.Row | None:
     with connect(database, write=True) as conn:
         job = conn.execute(
             """SELECT j.id, j.attempts + 1 AS attempt, j.message_id, m.conversation_id,
@@ -51,7 +60,7 @@ def claim(database: Path) -> sqlite3.Row | None:
         conn.execute(
             """UPDATE jobs SET status = 'running', attempts = ?, lease_expires_at = unixepoch() + ?
                WHERE id = ?""",
-            (job["attempt"], LEASE_SECONDS, job["id"]),
+            (job["attempt"], lease_seconds, job["id"]),
         )
         conn.execute("UPDATE messages SET status = 'running' WHERE id = ?", (job["message_id"],))
         record_event(conn, job, "reply.started", {"message_id": job["message_id"]})
@@ -84,12 +93,12 @@ def finish(database: Path, job: sqlite3.Row, reply: str | None) -> None:
         record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
 
 
-def process_next(database: Path, generate: Callable[[str], str]) -> bool:
-    job = claim(database)
+def process_next(database: Path, generate: Callable[[ReplyInput], str], lease_seconds: int) -> bool:
+    job = claim(database, lease_seconds)
     if job is None:
         return False
     try:
-        reply = generate(job["body"])
+        reply = generate(ReplyInput(database, job["conversation_id"], job["message_id"], job["body"]))
     except Exception:
         logger.warning("Reply generation failed for message %s", job["message_id"])
         reply = None
@@ -97,10 +106,12 @@ def process_next(database: Path, generate: Callable[[str], str]) -> bool:
     return True
 
 
-async def run_worker(database: Path, generate: Callable[[str], str], stop: asyncio.Event) -> None:
+async def run_worker(
+    database: Path, generate: Callable[[ReplyInput], str], stop: asyncio.Event, lease_seconds: int
+) -> None:
     while not stop.is_set():
         try:
-            if await asyncio.to_thread(process_next, database, generate):
+            if await asyncio.to_thread(process_next, database, generate, lease_seconds):
                 continue
         except sqlite3.Error:
             logger.exception("Reply worker database operation failed")
