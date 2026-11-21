@@ -1,6 +1,106 @@
 import './style.css'
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!
+const account = document.querySelector<HTMLElement>('#account')!
+const form = document.querySelector<HTMLFormElement>('#enroll')!
+const current = document.querySelector<HTMLParagraphElement>('#current-device')!
+const management = document.querySelector<HTMLElement>('#management')!
+const feedback = document.querySelector<HTMLParagraphElement>('#feedback')!
+const list = document.querySelector<HTMLUListElement>('#devices')!
+
+interface Device {
+  id: number
+  name: string
+  is_admin: boolean
+}
+
+async function api<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(path, { cache: 'no-store', ...options })
+  if (response.status === 204) return undefined as T
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(typeof data.detail === 'string' ? data.detail : '请检查输入后重试')
+  }
+  return data
+}
+
+async function run(action: () => Promise<void>): Promise<void> {
+  feedback.textContent = ''
+  try {
+    await action()
+  } catch (error) {
+    feedback.textContent = error instanceof Error ? error.message : '操作失败，请重试'
+  }
+}
+
+async function renderDevices(device: Device): Promise<void> {
+  const devices = await api<Device[]>('/api/devices')
+  list.replaceChildren()
+  for (const item of devices) {
+    const row = document.createElement('li')
+    row.textContent = item.name
+    if (item.id === device.id) {
+      row.textContent += '（当前管理设备）'
+    } else {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = '撤销'
+      button.setAttribute('aria-label', `撤销 ${item.name}`)
+      button.onclick = () => void run(async () => {
+        await api(`/api/devices/${item.id}`, { method: 'DELETE' })
+        await renderDevices(device)
+      })
+      row.append(button)
+    }
+    list.append(row)
+  }
+}
+
+async function renderAccount(): Promise<void> {
+  account.hidden = false
+  const response = await fetch('/api/devices/me', { cache: 'no-store' })
+  if (response.status === 401) {
+    const setup = await api<{ required: boolean }>('/api/setup')
+    form.dataset.endpoint = setup.required ? '/api/setup' : '/api/devices/pair'
+    document.querySelector('#enroll-title')!.textContent = setup.required ? '初始化管理设备' : '配对设备'
+    document.querySelector('#code-label')!.textContent = setup.required ? '主机启动日志中的引导凭据' : '配对码'
+    form.hidden = false
+    current.hidden = true
+    management.hidden = true
+    return
+  }
+  if (!response.ok) throw new Error('无法读取当前设备')
+  const device: Device = await response.json()
+  form.hidden = true
+  current.hidden = false
+  current.textContent = `当前设备：${device.name}`
+  management.hidden = !device.is_admin
+  if (device.is_admin) await renderDevices(device)
+}
+
+form.onsubmit = (event) => {
+  event.preventDefault()
+  void run(async () => {
+    try {
+      await api(form.dataset.endpoint!, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      })
+    } catch (error) {
+      await renderAccount()
+      throw error
+    }
+    form.reset()
+    await renderAccount()
+  })
+}
+
+document.querySelector<HTMLButtonElement>('#issue-code')!.onclick = () => void run(async () => {
+  const issued = await api<{ code: string; expires_at: number }>('/api/pairing-codes', { method: 'POST' })
+  document.querySelector('#pair-code')!.textContent =
+    `${issued.code} · ${new Date(issued.expires_at * 1000).toLocaleTimeString()} 到期`
+})
 
 async function checkConnection(): Promise<void> {
   try {
@@ -14,3 +114,4 @@ async function checkConnection(): Promise<void> {
 }
 
 void checkConnection()
+void run(renderAccount)

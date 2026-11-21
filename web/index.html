@@ -9,6 +9,23 @@
     <main aria-labelledby="title">
       <h1 id="title">Priestess</h1>
       <p id="status" role="status">正在检查主机连接…</p>
+      <section id="account" aria-label="设备配对" hidden>
+        <form id="enroll" hidden>
+          <h2 id="enroll-title"></h2>
+          <label>设备名称 <input name="name" required maxlength="48" /></label>
+          <label id="code-label" for="code"></label>
+          <input id="code" name="code" required autocomplete="off" spellcheck="false" />
+          <button type="submit">确认</button>
+        </form>
+        <p id="current-device" hidden></p>
+        <section id="management" aria-labelledby="devices-title" hidden>
+          <h2 id="devices-title">设备管理</h2>
+          <button id="issue-code" type="button">生成配对码</button>
+          <p id="pair-code" aria-live="polite"></p>
+          <ul id="devices"></ul>
+        </section>
+        <p id="feedback" role="status"></p>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

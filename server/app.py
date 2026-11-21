@@ -5,19 +5,23 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from .database import migrate
+from .devices import device_router
 
 
 def create_app(database: Path) -> FastAPI:
     frontend = Path(__file__).resolve().parents[1] / "web" / "dist"
     if not (frontend / "index.html").is_file():
         raise RuntimeError("Frontend build missing. Run npm.cmd ci and npm.cmd run build in web/.")
+    router, announce_bootstrap = device_router(database)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.schema_version = migrate(database)
+        announce_bootstrap()
         yield
 
     app = FastAPI(title="Priestess", lifespan=lifespan)
+    app.include_router(router)
 
     @app.get("/healthz")
     def health() -> dict[str, str | int]:

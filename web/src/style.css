@@ -26,3 +26,27 @@ h1 {
 p {
   color: #c4bfd5;
 }
+
+#account {
+  max-width: 25rem;
+  text-align: left;
+}
+
+form:not([hidden]) {
+  display: grid;
+  gap: 0.75rem;
+}
+
+form label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+input, button {
+  font: inherit;
+  padding: 0.45rem 0.65rem;
+}
+
+li button {
+  margin-inline-start: 0.75rem;
+}

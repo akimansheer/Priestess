@@ -4,6 +4,24 @@ from pathlib import Path
 
 MIGRATIONS = (
     ("CREATE TABLE app_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",),
+    (
+        "CREATE TABLE users (id INTEGER PRIMARY KEY)",
+        """CREATE TABLE devices (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            name TEXT NOT NULL,
+            credential_digest TEXT NOT NULL UNIQUE,
+            is_admin INTEGER NOT NULL DEFAULT 0,
+            revoked_at INTEGER
+        )""",
+        "CREATE UNIQUE INDEX active_device_name ON devices(user_id, name) WHERE revoked_at IS NULL",
+        """CREATE TABLE pairing_codes (
+            digest TEXT PRIMARY KEY NOT NULL,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER
+        )""",
+    ),
 )
 
 
