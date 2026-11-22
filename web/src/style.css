@@ -42,7 +42,7 @@ form label {
   gap: 0.35rem;
 }
 
-input, button, textarea {
+input, button, textarea, select {
   font: inherit;
   padding: 0.45rem 0.65rem;
 }

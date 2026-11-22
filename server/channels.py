@@ -1,0 +1,130 @@
+import secrets
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, StringConstraints
+
+from .database import connect
+from .devices import PAIRING_TTL, digest, require_admin
+
+Channel = Literal["qq", "wechat", "webhook"]
+Reference = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+Admin = Annotated[sqlite3.Row, Depends(require_admin)]
+router = APIRouter(prefix="/api/channels")
+
+
+class BindingCodeRequest(BaseModel):
+    channel: Channel
+
+
+class ChannelEvent(BaseModel):
+    channel: Channel
+    bot_account_id: Reference
+    sender_ref: Reference
+    conversation_ref: Reference
+    external_message_id: Reference
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+    is_private: bool
+    is_self: bool
+
+
+@dataclass(frozen=True)
+class InboundResult:
+    status: Literal["ignored", "unbound", "invalid_code", "already_bound", "duplicate", "bound", "accepted"]
+    event_id: int | None = None
+
+
+def accept_event(database: Path, event: ChannelEvent) -> InboundResult:
+    """Accept a normalized event from an authenticated in-process adapter."""
+    if not event.is_private or event.is_self:
+        return InboundResult("ignored")
+
+    command, *args = event.text.split(maxsplit=1)
+    is_bind = command == "/绑定"
+    identity = (event.channel, event.bot_account_id, event.sender_ref)
+    with connect(database, write=True) as conn:
+        duplicate = conn.execute(
+            """SELECT 1 FROM channel_events
+               WHERE channel = ? AND bot_account_id = ? AND external_message_id = ?""",
+            (event.channel, event.bot_account_id, event.external_message_id),
+        ).fetchone()
+        if duplicate:
+            return InboundResult("duplicate")
+        active = conn.execute(
+            """SELECT id FROM channel_bindings
+               WHERE channel = ? AND bot_account_id = ? AND sender_ref = ? AND revoked_at IS NULL""",
+            identity,
+        ).fetchone()
+
+        if is_bind:
+            if active:
+                return InboundResult("already_bound")
+            if not args or len(args[0]) > 128:
+                return InboundResult("invalid_code")
+            code = conn.execute(
+                """UPDATE pairing_codes SET used_at = unixepoch()
+                   WHERE digest = ? AND kind = 'channel' AND scope = ?
+                     AND used_at IS NULL AND expires_at > unixepoch() RETURNING user_id""",
+                (digest(args[0]), event.channel),
+            ).fetchone()
+            if code is None:
+                return InboundResult("invalid_code")
+            binding_id = conn.execute(
+                """INSERT INTO channel_bindings(channel, bot_account_id, sender_ref, user_id)
+                   VALUES (?, ?, ?, ?)""",
+                (*identity, code["user_id"]),
+            ).lastrowid
+        elif active:
+            binding_id = active["id"]
+        else:
+            return InboundResult("unbound")
+
+        event_id = conn.execute(
+            """INSERT INTO channel_events(binding_id, channel, bot_account_id, sender_ref,
+                                          conversation_ref, external_message_id, kind, text)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (binding_id, *identity, event.conversation_ref, event.external_message_id,
+             "binding" if is_bind else "message", None if is_bind else event.text),
+        ).lastrowid
+        return InboundResult("bound" if is_bind else "accepted", event_id)
+
+
+@router.post("/binding-codes", status_code=201)
+def issue_code(body: BindingCodeRequest, request: Request, admin: Admin) -> Response:
+    code = secrets.token_urlsafe(12)
+    with connect(request.app.state.database, write=True) as conn:
+        expires_at = conn.execute(
+            """INSERT INTO pairing_codes(digest, user_id, expires_at, kind, scope)
+               VALUES (?, ?, unixepoch() + ?, 'channel', ?) RETURNING expires_at""",
+            (digest(code), admin["user_id"], PAIRING_TTL, body.channel),
+        ).fetchone()["expires_at"]
+    return JSONResponse({"code": code, "expires_at": expires_at}, status_code=201,
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.get("/bindings")
+def bindings(request: Request, admin: Admin) -> list[dict]:
+    with connect(request.app.state.database) as conn:
+        rows = conn.execute(
+            """SELECT id, channel, bot_account_id, sender_ref, bound_at, revoked_at
+               FROM channel_bindings WHERE user_id = ? ORDER BY id DESC""",
+            (admin["user_id"],),
+        )
+        return [dict(row) for row in rows]
+
+
+@router.delete("/bindings/{binding_id}", status_code=204)
+def unbind(binding_id: int, request: Request, admin: Admin) -> Response:
+    with connect(request.app.state.database, write=True) as conn:
+        changed = conn.execute(
+            """UPDATE channel_bindings SET revoked_at = unixepoch()
+               WHERE id = ? AND user_id = ? AND revoked_at IS NULL""",
+            (binding_id, admin["user_id"]),
+        ).rowcount
+        if not changed:
+            raise HTTPException(404, "未找到有效绑定")
+    return Response(status_code=204)

@@ -39,6 +39,17 @@
           <p id="pair-code" aria-live="polite"></p>
           <ul id="devices"></ul>
           <div id="action-results" aria-live="polite"></div>
+          <h2 id="channels-title">渠道绑定</h2>
+          <label for="binding-channel">渠道</label>
+          <select id="binding-channel">
+            <option value="qq">QQ</option>
+            <option value="wechat">微信</option>
+            <option value="webhook">测试渠道</option>
+          </select>
+          <button id="issue-channel-code" type="button">生成渠道绑定码</button>
+          <p id="channel-code" role="status"></p>
+          <button id="refresh-channel-bindings" type="button">刷新绑定</button>
+          <ul id="channel-bindings" aria-labelledby="channels-title"></ul>
         </section>
         <p id="feedback" role="status"></p>
       </section>

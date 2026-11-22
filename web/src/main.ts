@@ -1,6 +1,7 @@
 import './style.css'
 import { openChat } from './chat'
 import { api } from './api'
+import { renderChannels } from './channels'
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!
 const account = document.querySelector<HTMLElement>('#account')!
@@ -103,7 +104,10 @@ async function renderAccount(): Promise<void> {
   current.hidden = false
   current.textContent = `当前设备：${device.name}`
   management.hidden = !device.is_admin
-  if (device.is_admin) await renderDevices(device)
+  if (device.is_admin) {
+    await renderDevices(device)
+    await run(() => renderChannels(run))
+  }
   await openChat(device.id, api, () => run(renderAccount))
 }
 

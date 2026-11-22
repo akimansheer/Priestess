@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from .actions import router as actions_router
+from .channels import router as channels_router
 from .database import connect, migrate
 from .devices import device_router
 from .event_store import prune
@@ -77,6 +78,7 @@ def create_app(
     app.include_router(messages_router)
     app.include_router(events_router)
     app.include_router(actions_router)
+    app.include_router(channels_router)
 
     @app.get("/healthz")
     def health() -> dict[str, str | int]:

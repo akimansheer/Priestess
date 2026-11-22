@@ -90,6 +90,41 @@ MIGRATIONS = (
             pruned_through INTEGER NOT NULL
         )""",
     ),
+    (
+        """CREATE TABLE channel_bindings (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            channel TEXT NOT NULL,
+            bot_account_id TEXT NOT NULL,
+            sender_ref TEXT NOT NULL,
+            bound_at INTEGER NOT NULL DEFAULT (unixepoch()),
+            revoked_at INTEGER
+        )""",
+        """CREATE UNIQUE INDEX active_channel_identity
+            ON channel_bindings(channel, bot_account_id, sender_ref) WHERE revoked_at IS NULL""",
+        """CREATE TABLE channel_events (
+            id INTEGER PRIMARY KEY,
+            binding_id INTEGER NOT NULL REFERENCES channel_bindings(id),
+            channel TEXT NOT NULL,
+            bot_account_id TEXT NOT NULL,
+            sender_ref TEXT NOT NULL,
+            conversation_ref TEXT NOT NULL,
+            external_message_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            text TEXT,
+            received_at INTEGER NOT NULL DEFAULT (unixepoch()),
+            UNIQUE(channel, bot_account_id, external_message_id)
+        )""",
+        """CREATE TABLE deliveries (
+            id INTEGER PRIMARY KEY,
+            channel_event_id INTEGER NOT NULL UNIQUE REFERENCES channel_events(id),
+            message_id INTEGER REFERENCES messages(id),
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            remote_receipt TEXT,
+            created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )""",
+    ),
 )
 
 

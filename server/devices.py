@@ -37,6 +37,12 @@ def require_device(request: Request) -> sqlite3.Row:
     return device
 
 
+def require_admin(device: sqlite3.Row = Depends(require_device)) -> sqlite3.Row:
+    if not device["is_admin"]:
+        raise HTTPException(403, "需要管理设备")
+    return device
+
+
 def device_router(database: Path) -> tuple[APIRouter, Callable[[], None]]:
     router = APIRouter(prefix="/api")
     bootstrap_code = secrets.token_urlsafe(24)
@@ -45,11 +51,6 @@ def device_router(database: Path) -> tuple[APIRouter, Callable[[], None]]:
         with connect(database) as conn:
             if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None:
                 logging.getLogger("uvicorn.error").info("Priestess setup code: %s", bootstrap_code)
-
-    def require_admin(device: sqlite3.Row = Depends(require_device)) -> sqlite3.Row:
-        if not device["is_admin"]:
-            raise HTTPException(403, "需要管理设备")
-        return device
 
     def enroll(conn: sqlite3.Connection, user_id: int, name: str, is_admin: bool,
                request: Request, response: Response) -> dict:
