@@ -98,6 +98,18 @@ M2-03 接通共享会话和持久投递。`/events` 的即时回执表示模拟�
 
 投递明确被平台限流或拒绝接收时，适配器可按指定时长退避后重试。发送超时或发送中进程中断时，投递进入「待确认投递」，由管理设备确认已发或未发并结案。这两项确认均不会自动再次发送。
 
+## QQ 私聊验证
+
+M2-04 的探针用于已有 NapCat 测试实例。将正向 OneBot WebSocket 和 WebUI 设为只监听回环地址，为 WebSocket 配置访问令牌。将令牌通过当前进程的 `PRIESTESS_ONEBOT_TOKEN` 提供，安装开发依赖后执行：
+
+```powershell
+.\.venv\Scripts\python.exe tools/qq_private_probe.py --url ws://127.0.0.1:3001
+```
+
+默认仅检查登录、在线状态、版本和错误令牌拒绝。要做真实收发，从另一个自有好友测试号发送唯一探测文本。启动探针时加上 `--sender <测试QQ号> --challenge "<本次探测文本>"`。匹配到该好友的私聊后，探针查询消息 ID 并只回一条固定测试回执。在发送端确认收到后，再断开或重启 NapCat，用新的探测文本复验。
+
+确认 WebSocket 与 WebUI 的监听地址都是回环地址，再用同一网络的第二台设备尝试连接 Windows 主机的对应端口。发布记录及接口见 [NapCat 发布页](https://github.com/NapNeko/NapCatQQ/releases) 和 [OneBot API 兼容表](https://napcat.napneko.icu/develop/)。
+
 ## 双屏验收复现
 
 1. 用独立配置、空数据库和未占用端口启动。初始化电脑并配对手机。
