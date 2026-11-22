@@ -47,7 +47,10 @@ class EventDispatcher:
     @contextmanager
     def subscribe(self, user_id: int, device_id: int) -> Iterator[Subscriber]:
         subscriber = Subscriber(user_id, device_id, asyncio.Queue(maxsize=QUEUE_SIZE))
-        self.subscribers.add(subscriber)
+        if self.stopping:
+            subscriber.close("close")
+        else:
+            self.subscribers.add(subscriber)
         try:
             yield subscriber
         finally:

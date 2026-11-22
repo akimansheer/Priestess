@@ -7,6 +7,9 @@ if (-not (Test-Path -LiteralPath $python)) {
 }
 
 $configPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Config)
+if (-not $env:DEEPSEEK_API_KEY) {
+    $env:DEEPSEEK_API_KEY = [Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY', 'User')
+}
 Push-Location -LiteralPath $PSScriptRoot
 try {
     & $python -m server $configPath

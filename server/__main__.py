@@ -1,5 +1,8 @@
 import argparse
+import asyncio
 import os
+import secrets
+import sqlite3
 import tomllib
 from pathlib import Path
 
@@ -7,17 +10,79 @@ import uvicorn
 
 from .app import create_app
 from .deepseek import DeepSeek
+from .maintenance import DatabaseInUse, database_lock, maintenance_path, promote_device
+
+
+async def serve(server: uvicorn.Server, database: Path) -> None:
+    run_file = maintenance_path(database, "run")
+    stop_file = maintenance_path(database, "stop")
+    token = secrets.token_hex(16)
+    stop_file.unlink(missing_ok=True)
+    run_file.write_text(token, encoding="ascii")
+
+    async def stop_on_request() -> None:
+        while True:
+            try:
+                if stop_file.read_text(encoding="ascii") == token:
+                    server.should_exit = True
+                    dispatcher = getattr(server.config.app.state, "events", None)
+                    if dispatcher is not None:
+                        dispatcher.stop()
+                    return
+            except (OSError, UnicodeError):
+                pass
+            await asyncio.sleep(0.25)
+
+    watcher = asyncio.create_task(stop_on_request())
+    try:
+        await server.serve()
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+        run_file.unlink(missing_ok=True)
+        stop_file.unlink(missing_ok=True)
+
+
+def request_stop(database: Path) -> None:
+    try:
+        with database_lock(database):
+            raise ValueError("Priestess is not running for this database.")
+    except DatabaseInUse:
+        run_file = maintenance_path(database, "run")
+        if not run_file.is_file():
+            raise ValueError("No active Priestess instance is ready to receive a stop request.") from None
+        maintenance_path(database, "stop").write_text(run_file.read_text(encoding="ascii"), encoding="ascii")
+    print("Graceful stop requested. Wait for the service to exit before restarting.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start Priestess")
-    parser.add_argument("config", type=Path)
+    parser.add_argument("config", type=Path, nargs="?", default=Path("config.toml"))
+    operations = parser.add_mutually_exclusive_group()
+    operations.add_argument("--reset-admin", metavar="DEVICE_NAME")
+    operations.add_argument("--stop", action="store_true")
     args = parser.parse_args()
     config_path = args.config.resolve()
     with config_path.open("rb") as config_file:
         config = tomllib.load(config_file)
 
-    database = config_path.parent / config["database"]["path"]
+    database = (config_path.parent / config["database"]["path"]).resolve()
+    if args.reset_admin is not None or args.stop:
+        try:
+            if args.stop:
+                request_stop(database)
+            else:
+                promote_device(database, args.reset_admin)
+                print("Management permissions restored for the named device.")
+        except (DatabaseInUse, ValueError, OSError, EOFError, sqlite3.Error) as exc:
+            parser.exit(1, f"{exc}\n")
+        return
+
+    backup = config.get("backup", {})
+    backup_directory = (
+        config_path.parent / backup["directory"]
+        if "directory" in backup else database.parent / "backups"
+    )
     model = config.get("model", {})
     provider = model.get("provider", "fixed")
     if provider == "deepseek":
@@ -30,12 +95,20 @@ def main() -> None:
             max_tokens=model.get("max_tokens", 512),
             persona_version=model.get("persona_version", "priestess-v1"),
         )
-        app = create_app(database, generate, lease_seconds=generate.timeout + 30)
+        app = create_app(database, generate, lease_seconds=generate.timeout + 30,
+                         backup_directory=backup_directory)
     elif provider == "fixed":
-        app = create_app(database)
+        app = create_app(database, backup_directory=backup_directory)
     else:
         parser.error("model.provider must be fixed or deepseek")
-    uvicorn.run(app, host=config["server"]["host"], port=config["server"]["port"])
+    server = uvicorn.Server(uvicorn.Config(
+        app, host=config["server"]["host"], port=config["server"]["port"], timeout_graceful_shutdown=5,
+    ))
+    try:
+        with database_lock(database):
+            asyncio.run(serve(server, database))
+    except DatabaseInUse as exc:
+        parser.exit(1, f"{exc}\n")
 
 
 if __name__ == "__main__":

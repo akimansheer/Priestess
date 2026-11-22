@@ -5,6 +5,9 @@ port = 8000
 [database]
 path = "data/priestess.sqlite3"
 
+[backup]
+directory = "data/backups"
+
 [model]
 provider = "fixed"
 name = "deepseek-flash"
