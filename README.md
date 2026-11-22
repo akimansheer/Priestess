@@ -90,6 +90,10 @@ SQLite 备份接口可以在运行中生成一致的副本。按需替换数据�
 
 管理设备可在「渠道绑定」生成对应渠道的一次性绑定码、刷新绑定列表并解绑。M2-01 通过进程内测试适配器验收，真实 QQ 和微信接入仍在后续切片。当前网页生成的绑定码无法直接在尚未接入的社交账号上兑换。
 
+M2-02 提供本机模拟渠道。用独立配置设置 `server.host = "127.0.0.1"`、`[webhook]` 下的 `enabled = true` 和 `bot_account_id = "local-test"`，在启动进程环境中设置至少 32 字节的 `PRIESTESS_WEBHOOK_SECRET`。用管理页的「测试渠道」绑定码发送签名事件。验收实例应使用单独的数据库和端口。
+
+向 `POST /api/channels/webhook/events` 提交 UTF-8 JSON，含 `channel="webhook"`、`bot_account_id`、`sender_ref`、`conversation_ref`、`external_message_id`、`text`、`is_private` 和 `is_self`。头 `X-Priestess-Timestamp` 为 Unix 秒；`X-Priestess-Signature` 为十六进制 HMAC-SHA256，对时间戳 ASCII、点号和原始请求字节拼接后计算。时间偏差上限为五分钟。成功时测试回执带回原会话和外部消息 ID。可运行 `python -m pytest -q tests/test_webhook.py` 复验。
+
 ## 双屏验收复现
 
 1. 用独立配置、空数据库和未占用端口启动。初始化电脑并配对手机。

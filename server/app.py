@@ -17,6 +17,7 @@ from .messages import router as messages_router
 from .observability import RequestLogMiddleware
 from .rate_limit import MessageRateLimit
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
+from .webhook import TestDelivery, WebhookSettings, webhook_router
 
 
 def create_app(
@@ -24,6 +25,8 @@ def create_app(
     lease_seconds: int = LEASE_SECONDS, frontend: Path | None = None,
     backup_directory: Path | None = None,
     messages_per_minute: int = 30, max_user_messages: int = 5000,
+    webhook: WebhookSettings | None = None,
+    webhook_collector: Callable[[TestDelivery], None] | None = None,
 ) -> FastAPI:
     if any(type(limit) is not int or limit < 1 for limit in (messages_per_minute, max_user_messages)):
         raise ValueError("Message limits must be positive integers")
@@ -79,6 +82,8 @@ def create_app(
     app.include_router(events_router)
     app.include_router(actions_router)
     app.include_router(channels_router)
+    if webhook is not None:
+        app.include_router(webhook_router(database, webhook, webhook_collector))
 
     @app.get("/healthz")
     def health() -> dict[str, str | int]:

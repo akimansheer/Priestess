@@ -11,6 +11,7 @@ import uvicorn
 from .app import create_app
 from .deepseek import DeepSeek
 from .maintenance import DatabaseInUse, database_lock, maintenance_path, promote_device
+from .webhook import WebhookSettings, is_loopback
 
 
 async def serve(server: uvicorn.Server, database: Path) -> None:
@@ -90,6 +91,17 @@ def main() -> None:
         "messages_per_minute": limits.get("messages_per_minute", 30),
         "max_user_messages": limits.get("max_user_messages", 5000),
     }
+    webhook = config.get("webhook", {})
+    if webhook.get("enabled", False):
+        if not is_loopback(config["server"]["host"]):
+            parser.error("The test webhook requires a loopback listen address (127.0.0.1 or ::1).")
+        try:
+            app_options["webhook"] = WebhookSettings(
+                os.environ.get("PRIESTESS_WEBHOOK_SECRET", "").encode("utf-8"),
+                webhook.get("bot_account_id", "local-test"),
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     provider = model.get("provider", "fixed")
     if provider == "deepseek":
         generate = DeepSeek(
@@ -109,6 +121,7 @@ def main() -> None:
     server = uvicorn.Server(uvicorn.Config(
         app, host=config["server"]["host"], port=config["server"]["port"], timeout_graceful_shutdown=5,
         access_log=False,
+        proxy_headers=False,
     ))
     try:
         with database_lock(database):

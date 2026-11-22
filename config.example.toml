@@ -12,6 +12,10 @@ directory = "data/backups"
 messages_per_minute = 30
 max_user_messages = 5000
 
+[webhook]
+enabled = false
+bot_account_id = "local-test"
+
 [model]
 provider = "fixed"
 name = "deepseek-flash"
