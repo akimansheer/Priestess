@@ -1,4 +1,5 @@
 import json
+import logging
 import sqlite3
 from pathlib import Path
 from typing import Annotated
@@ -11,6 +12,7 @@ from .devices import require_device
 from .event_store import bounds
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger("uvicorn.error")
 Device = Annotated[sqlite3.Row, Depends(require_device)]
 
 
@@ -80,6 +82,16 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
                 raise HTTPException(409, "同一消息 ID 不能提交不同正文")
             return {"message_id": existing["id"], "status": existing["status"]}
 
+        count = conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user'",
+            (body.conversation_id,),
+        ).fetchone()[0]
+        if count >= request.app.state.max_user_messages:
+            raise HTTPException(409, "会话消息数已达上限")
+        retry_after = request.app.state.message_rate.take(device["id"])
+        if retry_after is not None:
+            raise HTTPException(429, "发送过于频繁，请稍后重试", headers={"Retry-After": str(retry_after)})
+
         row = conn.execute(
             """INSERT INTO messages (conversation_id, device_id, sequence, client_message_id, body, source)
                SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'web'
@@ -95,7 +107,8 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
                VALUES (?, ?, 'message.created', ?)""",
             (device["user_id"], body.conversation_id, json.dumps(event, ensure_ascii=False)),
         )
-        return {"message_id": row["id"], "status": row["status"]}
+    logger.info("job message_id=%s source=web status=pending", row["id"])
+    return {"message_id": row["id"], "status": row["status"]}
 
 
 @router.post("/messages/{message_id}/retry", status_code=202)

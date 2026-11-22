@@ -20,9 +20,9 @@ def harness(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="uvicorn.error")
 
     @contextmanager
-    def open_app(generate=fixed_reply):
+    def open_app(generate=fixed_reply, **options):
         database = tmp_path / "test.db"
-        app = create_app(database, generate, frontend=frontend)
+        app = create_app(database, generate, frontend=frontend, **options)
         with TestClient(app) as client:
             entry = next(record for record in reversed(caplog.records)
                          if record.msg == "Priestess setup code: %s")

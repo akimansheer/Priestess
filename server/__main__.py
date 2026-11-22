@@ -84,6 +84,12 @@ def main() -> None:
         if "directory" in backup else database.parent / "backups"
     )
     model = config.get("model", {})
+    limits = config.get("limits", {})
+    app_options = {
+        "backup_directory": backup_directory,
+        "messages_per_minute": limits.get("messages_per_minute", 30),
+        "max_user_messages": limits.get("max_user_messages", 5000),
+    }
     provider = model.get("provider", "fixed")
     if provider == "deepseek":
         generate = DeepSeek(
@@ -95,14 +101,14 @@ def main() -> None:
             max_tokens=model.get("max_tokens", 512),
             persona_version=model.get("persona_version", "priestess-v1"),
         )
-        app = create_app(database, generate, lease_seconds=generate.timeout + 30,
-                         backup_directory=backup_directory)
+        app = create_app(database, generate, lease_seconds=generate.timeout + 30, **app_options)
     elif provider == "fixed":
-        app = create_app(database, backup_directory=backup_directory)
+        app = create_app(database, **app_options)
     else:
         parser.error("model.provider must be fixed or deepseek")
     server = uvicorn.Server(uvicorn.Config(
         app, host=config["server"]["host"], port=config["server"]["port"], timeout_graceful_shutdown=5,
+        access_log=False,
     ))
     try:
         with database_lock(database):

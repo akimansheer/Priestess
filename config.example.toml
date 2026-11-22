@@ -8,6 +8,10 @@ path = "data/priestess.sqlite3"
 [backup]
 directory = "data/backups"
 
+[limits]
+messages_per_minute = 30
+max_user_messages = 5000
+
 [model]
 provider = "fixed"
 name = "deepseek-flash"

@@ -1,3 +1,5 @@
+import { ApiError } from './api'
+
 interface Submission {
   conversation_id: number
   client_message_id: string
@@ -271,7 +273,16 @@ export async function openChat(
       feedback.textContent = '消息已保存'
       await renderHistory()
     } catch (error) {
-      feedback.textContent = pending ? `可重试发送。 ${String(error)}` : `请刷新记录。 ${String(error)}`
+      if (error instanceof ApiError && error.status === 429) {
+        feedback.textContent = error.retryAfter ? `发送过于频繁，请在 ${error.retryAfter} 秒后重试。` : error.message
+      } else if (pending && error instanceof ApiError && error.status >= 400 && error.status < 500
+                 && error.status !== 408) {
+        pending = null
+        sessionStorage.removeItem(storageKey)
+        feedback.textContent = error.message
+      } else {
+        feedback.textContent = pending ? `可重试发送。 ${String(error)}` : `请刷新记录。 ${String(error)}`
+      }
     } finally {
       send.disabled = false
       refresh.disabled = false

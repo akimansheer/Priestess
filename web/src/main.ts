@@ -1,5 +1,6 @@
 import './style.css'
 import { openChat } from './chat'
+import { api } from './api'
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!
 const account = document.querySelector<HTMLElement>('#account')!
@@ -38,16 +39,6 @@ interface Device {
   id: number
   name: string
   is_admin: boolean
-}
-
-async function api<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, { cache: 'no-store', ...options })
-  if (response.status === 204) return undefined as T
-  const data = await response.json()
-  if (!response.ok) {
-    throw new Error(typeof data.detail === 'string' ? data.detail : '请检查输入后重试')
-  }
-  return data
 }
 
 async function run(action: () => Promise<void>): Promise<void> {

@@ -13,6 +13,8 @@ from .event_store import prune
 from .events import EventDispatcher, router as events_router
 from .maintenance import try_daily_backup
 from .messages import router as messages_router
+from .observability import RequestLogMiddleware
+from .rate_limit import MessageRateLimit
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
 
 
@@ -20,7 +22,10 @@ def create_app(
     database: Path, generate: Callable[[ReplyInput], str] = fixed_reply, *,
     lease_seconds: int = LEASE_SECONDS, frontend: Path | None = None,
     backup_directory: Path | None = None,
+    messages_per_minute: int = 30, max_user_messages: int = 5000,
 ) -> FastAPI:
+    if any(type(limit) is not int or limit < 1 for limit in (messages_per_minute, max_user_messages)):
+        raise ValueError("Message limits must be positive integers")
     if frontend is None:
         frontend = Path(__file__).resolve().parents[1] / "web" / "dist"
     if not (frontend / "index.html").is_file():
@@ -65,6 +70,9 @@ def create_app(
 
     app = FastAPI(title="Priestess", lifespan=lifespan)
     app.state.database = database
+    app.state.message_rate = MessageRateLimit(messages_per_minute)
+    app.state.max_user_messages = max_user_messages
+    app.add_middleware(RequestLogMiddleware)
     app.include_router(router)
     app.include_router(messages_router)
     app.include_router(events_router)
@@ -72,7 +80,16 @@ def create_app(
 
     @app.get("/healthz")
     def health() -> dict[str, str | int]:
-        return {"status": "ok", "schema_version": app.state.schema_version}
+        with connect(database) as conn:
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')"
+            ).fetchone()[0]
+            latest = conn.execute(
+                """SELECT MAX(COALESCE((SELECT MAX(id) FROM events), 0),
+                              COALESCE((SELECT MAX(pruned_through) FROM event_watermarks), 0))"""
+            ).fetchone()[0]
+        return {"status": "ok", "schema_version": app.state.schema_version,
+                "job_backlog": pending, "last_event_id": latest}
 
     app.mount("/", StaticFiles(directory=frontend, html=True), name="web")
     return app

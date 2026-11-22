@@ -6,13 +6,14 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter, time
 
 from .database import connect
 
 LEASE_SECONDS = 10
 POLL_SECONDS = 0.5
 FIXED_REPLY = "我收到你的消息了。"
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error")
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ def claim(
     with connect(database, write=True) as conn:
         job = conn.execute(
             """SELECT j.id, j.attempts + 1 AS attempt, j.message_id, m.conversation_id,
-                      m.device_id, m.body, c.user_id
+                      m.device_id, m.body, m.source, m.created_at, c.user_id, j.status AS previous_status
                FROM jobs j JOIN messages m ON m.id = j.message_id
                JOIN conversations c ON c.id = m.conversation_id
                WHERE (j.status = 'pending' OR
@@ -66,6 +67,10 @@ def claim(
         )
         conn.execute("UPDATE messages SET status = 'running' WHERE id = ?", (job["message_id"],))
         record_event(conn, job, "reply.started", {"message_id": job["message_id"]})
+    logger.info(
+        "job message_id=%s source=%s attempt=%s status=running reclaimed=%s",
+        job["message_id"], job["source"], job["attempt"], job["previous_status"] == "running",
+    )
     if on_event is not None:
         on_event()
     return job
@@ -73,32 +78,43 @@ def claim(
 
 def finish(
     database: Path, job: sqlite3.Row, reply: str | None, on_event: Callable[[], None] | None = None,
+    *, model_ms: float | None = None,
 ) -> None:
     status = "failed" if reply is None else "completed"
     with connect(database, write=True, on_commit=on_event) as conn:
-        changed = conn.execute(
-            """UPDATE jobs SET status = ?, lease_expires_at = NULL
-               WHERE id = ? AND attempts = ? AND status = 'running' AND lease_expires_at > unixepoch()""",
-            (status, job["id"], job["attempt"]),
-        ).rowcount
-        if not changed:
+        current = conn.execute(
+            "SELECT attempts, status, lease_expires_at <= unixepoch() AS expired FROM jobs WHERE id = ?",
+            (job["id"],),
+        ).fetchone()
+        if current is None or current["attempts"] != job["attempt"] or current["status"] != "running":
+            logger.info("job message_id=%s source=%s attempt=%s status=stale_completion model_ms=%s",
+                        job["message_id"], job["source"], job["attempt"], model_ms)
             return
+        conn.execute(
+            """UPDATE jobs SET status = ?, lease_expires_at = NULL
+               WHERE id = ?""",
+            (status, job["id"]),
+        )
         conn.execute("UPDATE messages SET status = ? WHERE id = ?", (status, job["message_id"]))
         if reply is None:
             record_event(conn, job, "reply.failed", {"message_id": job["message_id"]})
-            return
-        reply_id = conn.execute(
-            """INSERT INTO messages
-               (conversation_id, device_id, sequence, client_message_id, body, status, role,
-                reply_to_message_id, source)
-               SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'completed', 'assistant', ?,
-                      (SELECT source FROM messages WHERE id = ?)
-               FROM messages WHERE conversation_id = ?
-               RETURNING id""",
-            (job["conversation_id"], job["device_id"], uuid.uuid4().hex,
-             reply, job["message_id"], job["message_id"], job["conversation_id"]),
-        ).fetchone()["id"]
-        record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
+        else:
+            reply_id = conn.execute(
+                """INSERT INTO messages
+                   (conversation_id, device_id, sequence, client_message_id, body, status, role,
+                    reply_to_message_id, source)
+                   SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'completed', 'assistant', ?, ?
+                   FROM messages WHERE conversation_id = ?
+                   RETURNING id""",
+                (job["conversation_id"], job["device_id"], uuid.uuid4().hex,
+                 reply, job["message_id"], job["source"], job["conversation_id"]),
+            ).fetchone()["id"]
+            record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
+    logger.info(
+        "job message_id=%s source=%s attempt=%s status=%s late=%s model_ms=%s age_seconds=%s",
+        job["message_id"], job["source"], job["attempt"], status, bool(current["expired"]), model_ms,
+        max(0, int(time()) - job["created_at"]),
+    )
 
 
 def process_next(
@@ -108,12 +124,12 @@ def process_next(
     job = claim(database, lease_seconds, on_event)
     if job is None:
         return False
+    started = perf_counter()
     try:
         reply = generate(ReplyInput(database, job["conversation_id"], job["message_id"], job["body"]))
     except Exception:
-        logger.warning("Reply generation failed for message %s", job["message_id"])
         reply = None
-    finish(database, job, reply, on_event)
+    finish(database, job, reply, on_event, model_ms=round((perf_counter() - started) * 1000, 1))
     return True
 
 
