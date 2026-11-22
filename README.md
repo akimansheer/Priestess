@@ -110,6 +110,8 @@ M2-04 的探针用于已有 NapCat 测试实例。将正向 OneBot WebSocket 和
 
 确认 WebSocket 与 WebUI 的监听地址都是回环地址，再用同一网络的第二台设备尝试连接 Windows 主机的对应端口。发布记录及接口见 [NapCat 发布页](https://github.com/NapNeko/NapCatQQ/releases) 和 [OneBot API 兼容表](https://napcat.napneko.icu/develop/)。
 
+NapCat 上游发布页目前没有资产。已有可信本地包可以继续用于自有账号验收。第三方归档列出了 Windows Node ZIP，下载链接已核对可达，二进制来源仍需独立确认。选择 QQ 官方机器人路线时，使用 QQ 开放平台创建测试机器人并验证单聊权限，再单列验收官方私聊；现有 OneBot 探针用于 OneBot 实例。[第三方归档资产](https://github.com/XingYunStar/NapCatQQ/releases/expanded_assets/v4.18.42) · [QQ 开放平台](https://q.qq.com/)
+
 ## 双屏验收复现
 
 1. 用独立配置、空数据库和未占用端口启动。初始化电脑并配对手机。
