@@ -7,10 +7,12 @@ from pathlib import Path
 from time import time
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .channels import ChannelEvent, accept_event
+from .channels import ChannelEvent, Reference, accept_event
+from .database import connect
+from .deliveries import Delivery
 
 MAX_BODY_BYTES = 64 * 1024
 MAX_CLOCK_SKEW_SECONDS = 300
@@ -34,6 +36,41 @@ class TestDelivery:
     conversation_ref: str
     external_message_id: str
     text: str
+
+
+class ReceiptRequest(BaseModel):
+    bot_account_id: Reference
+    sender_ref: Reference
+    conversation_ref: Reference
+    external_message_id: Reference
+
+
+def mailbox_send(delivery: Delivery) -> str:
+    # The delivered reply is exposed by the signed mailbox after the worker commits this receipt.
+    return f"webhook-{delivery.id}"
+
+
+def read_receipt(database: Path, body: ReceiptRequest) -> dict | None:
+    with connect(database) as conn:
+        row = conn.execute(
+            """SELECT e.id, m.status AS generation_status, d.status, d.remote_receipt, reply.body
+               FROM channel_events e JOIN channel_bindings b ON b.id=e.binding_id
+               JOIN messages m ON m.id=e.message_id
+               LEFT JOIN deliveries d ON d.channel_event_id=e.id
+               LEFT JOIN messages reply ON reply.id=d.message_id
+               WHERE e.channel='webhook' AND e.bot_account_id=? AND e.sender_ref=?
+                 AND e.conversation_ref=? AND e.external_message_id=? AND b.revoked_at IS NULL""",
+            (body.bot_account_id, body.sender_ref, body.conversation_ref, body.external_message_id),
+        ).fetchone()
+        if row is None:
+            return None
+        result = {"event_id": row["id"], "status": row["status"] or row["generation_status"]}
+        if row["status"] == "sent" and row["remote_receipt"]:
+            result["reply"] = {
+                "id": row["remote_receipt"], "conversation_ref": body.conversation_ref,
+                "external_message_id": body.external_message_id, "text": row["body"],
+            }
+        return result
 
 
 def is_loopback(host: str) -> bool:
@@ -79,7 +116,10 @@ def webhook_router(
             raise HTTPException(422, "测试渠道事件格式无效") from None
         if event.channel != "webhook" or event.bot_account_id != settings.bot_account_id:
             raise HTTPException(422, "测试渠道实例不匹配")
-        result = await run_in_threadpool(accept_event, database, event)
+        result = await run_in_threadpool(
+            accept_event, database, event, on_event=request.app.state.events.wake,
+            max_user_messages=request.app.state.max_user_messages,
+        )
         response = asdict(result)
         if result.status in {"bound", "accepted"}:
             delivery = TestDelivery(
@@ -90,5 +130,19 @@ def webhook_router(
                 await run_in_threadpool(collect, delivery)
             response["reply"] = asdict(delivery)
         return response
+
+    @router.post("/receipts")
+    async def receipt(request: Request) -> dict:
+        body = await authenticated_body(request, settings.secret)
+        try:
+            query = ReceiptRequest.model_validate_json(body, extra="forbid")
+        except ValidationError:
+            raise HTTPException(422, "测试渠道回执请求格式无效") from None
+        if query.bot_account_id != settings.bot_account_id:
+            raise HTTPException(422, "测试渠道实例不匹配")
+        result = await run_in_threadpool(read_receipt, database, query)
+        if result is None:
+            raise HTTPException(404, "未找到原会话回执")
+        return result
 
     return router

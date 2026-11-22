@@ -110,6 +110,11 @@ def finish(
                  reply, job["message_id"], job["source"], job["conversation_id"]),
             ).fetchone()["id"]
             record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
+            conn.execute(
+                """INSERT INTO deliveries(channel_event_id, message_id)
+                   SELECT id, ? FROM channel_events WHERE message_id = ?""",
+                (reply_id, job["message_id"]),
+            )
     logger.info(
         "job message_id=%s source=%s attempt=%s status=%s late=%s model_ms=%s age_seconds=%s",
         job["message_id"], job["source"], job["attempt"], status, bool(current["expired"]), model_ms,

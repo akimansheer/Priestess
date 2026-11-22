@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from .actions import router as actions_router
 from .channels import router as channels_router
 from .database import connect, migrate
+from .deliveries import Sender, recover_interrupted, router as deliveries_router, run_deliveries
 from .devices import device_router
 from .event_store import prune
 from .events import EventDispatcher, router as events_router
@@ -17,7 +18,7 @@ from .messages import router as messages_router
 from .observability import RequestLogMiddleware
 from .rate_limit import MessageRateLimit
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
-from .webhook import TestDelivery, WebhookSettings, webhook_router
+from .webhook import TestDelivery, WebhookSettings, mailbox_send, webhook_router
 
 
 def create_app(
@@ -27,6 +28,7 @@ def create_app(
     messages_per_minute: int = 30, max_user_messages: int = 5000,
     webhook: WebhookSettings | None = None,
     webhook_collector: Callable[[TestDelivery], None] | None = None,
+    webhook_sender: Sender = mailbox_send,
 ) -> FastAPI:
     if any(type(limit) is not int or limit < 1 for limit in (messages_per_minute, max_user_messages)):
         raise ValueError("Message limits must be positive integers")
@@ -39,6 +41,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.schema_version = migrate(database)
+        recover_interrupted(database)
         if backup_directory is not None:
             await asyncio.to_thread(try_daily_backup, database, backup_directory)
         prune(database)
@@ -49,6 +52,10 @@ def create_app(
         announce_bootstrap()
         stop = asyncio.Event()
         worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds, dispatcher.wake))
+        deliveries = (
+            asyncio.create_task(run_deliveries(database, {("webhook", webhook.bot_account_id): webhook_sender}, stop))
+            if webhook is not None else None
+        )
 
         async def maintain_backups(directory: Path) -> None:
             while not stop.is_set():
@@ -71,6 +78,8 @@ def create_app(
                 await dispatch_task
                 if backups is not None:
                     await backups
+                if deliveries is not None:
+                    await deliveries
 
     app = FastAPI(title="Priestess", lifespan=lifespan)
     app.state.database = database
@@ -82,6 +91,7 @@ def create_app(
     app.include_router(events_router)
     app.include_router(actions_router)
     app.include_router(channels_router)
+    app.include_router(deliveries_router)
     if webhook is not None:
         app.include_router(webhook_router(database, webhook, webhook_collector))
 

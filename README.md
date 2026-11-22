@@ -94,6 +94,10 @@ M2-02 提供本机模拟渠道。用独立配置设置 `server.host = "127.0.0.1
 
 向 `POST /api/channels/webhook/events` 提交 UTF-8 JSON，含 `channel="webhook"`、`bot_account_id`、`sender_ref`、`conversation_ref`、`external_message_id`、`text`、`is_private` 和 `is_self`。头 `X-Priestess-Timestamp` 为 Unix 秒；`X-Priestess-Signature` 为十六进制 HMAC-SHA256，对时间戳 ASCII、点号和原始请求字节拼接后计算。时间偏差上限为五分钟。成功时测试回执带回原会话和外部消息 ID。可运行 `python -m pytest -q tests/test_webhook.py` 复验。
 
+M2-03 接通共享会话和持久投递。`/events` 的即时回执表示模拟渠道收到输入。用相同签名规则向 `POST /api/channels/webhook/receipts` 提交 `bot_account_id`、`sender_ref`、`conversation_ref` 和 `external_message_id`，查询处理状态。状态为 `sent` 时，本机模拟收件箱提供实际模型回复。网页发起的消息留在共享会话。
+
+投递明确被平台限流或拒绝接收时，适配器可按指定时长退避后重试。发送超时或发送中进程中断时，投递进入「待确认投递」，由管理设备确认已发或未发并结案。这两项确认均不会自动再次发送。
+
 ## 双屏验收复现
 
 1. 用独立配置、空数据库和未占用端口启动。初始化电脑并配对手机。

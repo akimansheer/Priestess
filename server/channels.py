@@ -1,5 +1,7 @@
 import secrets
 import sqlite3
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
@@ -10,6 +12,7 @@ from pydantic import BaseModel, StringConstraints
 
 from .database import connect
 from .devices import PAIRING_TTL, digest, require_admin
+from .messages import conversation_for_user, queue_message, user_message_count
 
 Channel = Literal["qq", "wechat", "webhook"]
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
@@ -34,11 +37,17 @@ class ChannelEvent(BaseModel):
 
 @dataclass(frozen=True)
 class InboundResult:
-    status: Literal["ignored", "unbound", "invalid_code", "already_bound", "duplicate", "bound", "accepted"]
+    status: Literal[
+        "ignored", "unbound", "invalid_code", "already_bound", "duplicate", "bound", "accepted",
+        "conversation_full",
+    ]
     event_id: int | None = None
 
 
-def accept_event(database: Path, event: ChannelEvent) -> InboundResult:
+def accept_event(
+    database: Path, event: ChannelEvent, *, on_event: Callable[[], None] | None = None,
+    max_user_messages: int = 5000,
+) -> InboundResult:
     """Accept a normalized event from an authenticated in-process adapter."""
     if not event.is_private or event.is_self:
         return InboundResult("ignored")
@@ -46,7 +55,7 @@ def accept_event(database: Path, event: ChannelEvent) -> InboundResult:
     command, *args = event.text.split(maxsplit=1)
     is_bind = command == "/绑定"
     identity = (event.channel, event.bot_account_id, event.sender_ref)
-    with connect(database, write=True) as conn:
+    with connect(database, write=True, on_commit=on_event) as conn:
         duplicate = conn.execute(
             """SELECT 1 FROM channel_events
                WHERE channel = ? AND bot_account_id = ? AND external_message_id = ?""",
@@ -55,7 +64,7 @@ def accept_event(database: Path, event: ChannelEvent) -> InboundResult:
         if duplicate:
             return InboundResult("duplicate")
         active = conn.execute(
-            """SELECT id FROM channel_bindings
+            """SELECT id, user_id FROM channel_bindings
                WHERE channel = ? AND bot_account_id = ? AND sender_ref = ? AND revoked_at IS NULL""",
             identity,
         ).fetchone()
@@ -80,6 +89,10 @@ def accept_event(database: Path, event: ChannelEvent) -> InboundResult:
             ).lastrowid
         elif active:
             binding_id = active["id"]
+            user_id = active["user_id"]
+            conversation_id = conversation_for_user(conn, user_id)
+            if user_message_count(conn, conversation_id) >= max_user_messages:
+                return InboundResult("conversation_full")
         else:
             return InboundResult("unbound")
 
@@ -90,6 +103,13 @@ def accept_event(database: Path, event: ChannelEvent) -> InboundResult:
             (binding_id, *identity, event.conversation_ref, event.external_message_id,
              "binding" if is_bind else "message", None if is_bind else event.text),
         ).lastrowid
+        if not is_bind:
+            message = queue_message(
+                conn, user_id=user_id, conversation_id=conversation_id, device_id=None,
+                client_id=uuid.uuid4().hex, text=event.text, source=event.channel,
+                external_id=event.external_message_id,
+            )
+            conn.execute("UPDATE channel_events SET message_id = ? WHERE id = ?", (message["id"], event_id))
         return InboundResult("bound" if is_bind else "accepted", event_id)
 
 

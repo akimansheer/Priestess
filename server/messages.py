@@ -22,6 +22,40 @@ class MessageSubmission(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
 
 
+def conversation_for_user(conn: sqlite3.Connection, user_id: int) -> int:
+    conn.execute("INSERT INTO conversations (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (user_id,))
+    return conn.execute("SELECT id FROM conversations WHERE user_id = ?", (user_id,)).fetchone()[0]
+
+
+def user_message_count(conn: sqlite3.Connection, conversation_id: int) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user'", (conversation_id,)
+    ).fetchone()[0]
+
+
+def queue_message(
+    conn: sqlite3.Connection, *, user_id: int, conversation_id: int, device_id: int | None,
+    client_id: str, text: str, source: str, external_id: str | None = None,
+) -> sqlite3.Row:
+    row = conn.execute(
+        """INSERT INTO messages (conversation_id, device_id, sequence, client_message_id, body,
+                                 source, external_message_id)
+           SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, ?, ?
+           FROM messages WHERE conversation_id = ?
+           RETURNING id, sequence, status, created_at""",
+        (conversation_id, device_id, client_id, text, source, external_id, conversation_id),
+    ).fetchone()
+    conn.execute("INSERT INTO jobs (message_id) VALUES (?)", (row["id"],))
+    event = {"message_id": row["id"], "sequence": row["sequence"], "text": text, "role": "user",
+             "status": row["status"], "created_at": row["created_at"]}
+    conn.execute(
+        """INSERT INTO events (user_id, conversation_id, kind, payload)
+           VALUES (?, ?, 'message.created', ?)""",
+        (user_id, conversation_id, json.dumps(event, ensure_ascii=False)),
+    )
+    return row
+
+
 def require_conversation(conn: sqlite3.Connection, conversation_id: int, device: sqlite3.Row) -> None:
     if conn.execute(
         "SELECT 1 FROM conversations WHERE id = ? AND user_id = ?",
@@ -34,12 +68,7 @@ def require_conversation(conn: sqlite3.Connection, conversation_id: int, device:
 def default_conversation(request: Request, device: Device) -> dict:
     database: Path = request.app.state.database
     with connect(database, write=True) as conn:
-        conn.execute(
-            "INSERT INTO conversations (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
-            (device["user_id"],),
-        )
-        row = conn.execute("SELECT id FROM conversations WHERE user_id = ?", (device["user_id"],)).fetchone()
-        return {"conversation_id": row["id"]}
+        return {"conversation_id": conversation_for_user(conn, device["user_id"])}
 
 
 @router.get("/conversations/{conversation_id}/history")
@@ -82,30 +111,16 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
                 raise HTTPException(409, "同一消息 ID 不能提交不同正文")
             return {"message_id": existing["id"], "status": existing["status"]}
 
-        count = conn.execute(
-            "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user'",
-            (body.conversation_id,),
-        ).fetchone()[0]
+        count = user_message_count(conn, body.conversation_id)
         if count >= request.app.state.max_user_messages:
             raise HTTPException(409, "会话消息数已达上限")
         retry_after = request.app.state.message_rate.take(device["id"])
         if retry_after is not None:
             raise HTTPException(429, "发送过于频繁，请稍后重试", headers={"Retry-After": str(retry_after)})
 
-        row = conn.execute(
-            """INSERT INTO messages (conversation_id, device_id, sequence, client_message_id, body, source)
-               SELECT ?, ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'web'
-               FROM messages WHERE conversation_id = ?
-               RETURNING id, sequence, status, created_at""",
-            (body.conversation_id, device["id"], body.client_message_id, body.text, body.conversation_id),
-        ).fetchone()
-        conn.execute("INSERT INTO jobs (message_id) VALUES (?)", (row["id"],))
-        event = {"message_id": row["id"], "sequence": row["sequence"], "text": body.text, "role": "user",
-                 "status": row["status"], "created_at": row["created_at"]}
-        conn.execute(
-            """INSERT INTO events (user_id, conversation_id, kind, payload)
-               VALUES (?, ?, 'message.created', ?)""",
-            (device["user_id"], body.conversation_id, json.dumps(event, ensure_ascii=False)),
+        row = queue_message(
+            conn, user_id=device["user_id"], conversation_id=body.conversation_id, device_id=device["id"],
+            client_id=body.client_message_id, text=body.text, source="web",
         )
     logger.info("job message_id=%s source=web status=pending", row["id"])
     return {"message_id": row["id"], "status": row["status"]}

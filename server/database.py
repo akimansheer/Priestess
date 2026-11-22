@@ -125,6 +125,36 @@ MIGRATIONS = (
             created_at INTEGER NOT NULL DEFAULT (unixepoch())
         )""",
     ),
+    (
+        """CREATE TABLE messages_v9 (
+            id INTEGER PRIMARY KEY,
+            conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+            device_id INTEGER REFERENCES devices(id),
+            sequence INTEGER NOT NULL,
+            client_message_id TEXT NOT NULL,
+            body TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+            role TEXT NOT NULL DEFAULT 'user',
+            reply_to_message_id INTEGER REFERENCES messages(id),
+            source TEXT NOT NULL DEFAULT 'web',
+            external_message_id TEXT,
+            UNIQUE(conversation_id, sequence),
+            UNIQUE(conversation_id, client_message_id)
+        )""",
+        """INSERT INTO messages_v9
+           SELECT id, conversation_id, device_id, sequence, client_message_id, body, status,
+                  created_at, role, reply_to_message_id, source, external_message_id FROM messages""",
+        "DROP TABLE messages",
+        "ALTER TABLE messages_v9 RENAME TO messages",
+        """CREATE UNIQUE INDEX one_reply_per_message ON messages(reply_to_message_id)
+           WHERE reply_to_message_id IS NOT NULL""",
+        "ALTER TABLE channel_events ADD COLUMN message_id INTEGER REFERENCES messages(id)",
+        """CREATE UNIQUE INDEX channel_event_message ON channel_events(message_id)
+           WHERE message_id IS NOT NULL""",
+        "ALTER TABLE deliveries ADD COLUMN next_attempt_at INTEGER NOT NULL DEFAULT 0",
+        "CREATE INDEX delivery_queue ON deliveries(status, next_attempt_at, id)",
+    ),
 )
 
 
@@ -142,6 +172,8 @@ def connect(database: Path, *, write: bool = False, on_commit: Callable[[], None
 def migrate(path: Path) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as connection, connection:
+        # Table rebuilds retain references to the final table name and are checked before commit.
+        connection.execute("PRAGMA foreign_keys = OFF")
         journal_mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
         if journal_mode.lower() != "wal":
             raise RuntimeError("Could not enable SQLite WAL")
@@ -155,4 +187,6 @@ def migrate(path: Path) -> int:
             for statement in statements:
                 connection.execute(statement)
             connection.execute(f"PRAGMA user_version = {new_version}")
+        if version < len(MIGRATIONS) and connection.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("Migration would leave invalid foreign keys")
         return len(MIGRATIONS)

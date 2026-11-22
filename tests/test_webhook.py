@@ -60,8 +60,8 @@ def test_webhook_binding_intake_reply_routing_and_replay(harness):
             assert len(collected) == 2
         with connect(db) as conn:
             assert conn.execute("SELECT COUNT(*) FROM channel_events WHERE kind='message'").fetchone()[0] == 1
-            assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
-            assert conn.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM messages WHERE role='user'").fetchone()[0] == 1
+            assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
 
 
 def test_webhook_rejects_tampering_stale_and_remote_requests(harness):
