@@ -100,17 +100,15 @@ M2-03 接通共享会话和持久投递。`/events` 的即时回执表示模拟�
 
 ## QQ 私聊验证
 
-M2-04 的探针用于已有 NapCat 测试实例。将正向 OneBot WebSocket 和 WebUI 设为只监听回环地址，为 WebSocket 配置访问令牌。将令牌通过当前进程的 `PRIESTESS_ONEBOT_TOKEN` 提供，安装开发依赖后执行：
+M2-04 已用 NeroNet 1.6.0 和 Windows x64 QQ 9.9.37.54395 实测好友私聊。登录专用测试 QQ 后启动 NeroNet，将正向 OneBot WebSocket 和 WebUI 设为只监听回环地址。通过当前进程的 `PRIESTESS_ONEBOT_TOKEN` 提供 WebSocket 令牌，安装开发依赖后执行：
 
 ```powershell
 .\.venv\Scripts\python.exe tools/qq_private_probe.py --url ws://127.0.0.1:3001
 ```
 
-默认仅检查登录、在线状态、版本和错误令牌拒绝。要做真实收发，从另一个自有好友测试号发送唯一探测文本。启动探针时加上 `--sender <测试QQ号> --challenge "<本次探测文本>"`。匹配到该好友的私聊后，探针查询消息 ID 并只回一条固定测试回执。在发送端确认收到后，再断开或重启 NapCat，用新的探测文本复验。
+默认检查登录、在线状态、版本和错误令牌拒绝。验收收发时加上 `--sender <测试QQ号> --challenge "<本次探测文本>"`。从指定的自有好友测试号发送该文本，确认只收到一条固定回执。NeroNet 需要允许探针调用 `get_version_info`、`get_msg` 和 `send_private_msg`，动作配置修改后需要重启 NeroNet。参考 [NeroNet 部署文档](https://github.com/RinkaSK/NeroNet/blob/main/docs/DEPLOY.md)。
 
-确认 WebSocket 与 WebUI 的监听地址都是回环地址，再用同一网络的第二台设备尝试连接 Windows 主机的对应端口。发布记录及接口见 [NapCat 发布页](https://github.com/NapNeko/NapCatQQ/releases) 和 [OneBot API 兼容表](https://napcat.napneko.icu/develop/)。
-
-NapCat 上游发布页目前没有资产。已有可信本地包可以继续用于自有账号验收。第三方归档列出了 Windows Node ZIP，下载链接已核对可达，二进制来源仍需独立确认。选择 QQ 官方机器人路线时，使用 QQ 开放平台创建测试机器人并验证单聊权限，再单列验收官方私聊；现有 OneBot 探针用于 OneBot 实例。[第三方归档资产](https://github.com/XingYunStar/NapCatQQ/releases/expanded_assets/v4.18.42) · [QQ 开放平台](https://q.qq.com/)
+M2-04 验收通过。已验证真实好友私聊收发、QQ 重启后自动恢复，以及同一局域网第二台设备可访问 Priestess、无法连接 NeroNet 网关。
 
 ## 双屏验收复现
 
