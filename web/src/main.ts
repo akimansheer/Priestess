@@ -5,6 +5,7 @@ import { renderChannels } from './channels'
 import { renderMemories } from './memories'
 import { renderRoleSettings } from './roleState'
 import { renderDiaries } from './diaries'
+import { renderProactive } from './proactive'
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!
 const account = document.querySelector<HTMLElement>('#account')!
@@ -113,6 +114,7 @@ async function renderAccount(): Promise<void> {
     await run(() => renderChannels(run))
     await run(() => renderMemories(run))
     await run(() => renderRoleSettings(run))
+    await run(() => renderProactive(run))
   }
   await run(() => renderDiaries(device.is_admin, run))
   await openChat(device.id, api, () => run(renderAccount))

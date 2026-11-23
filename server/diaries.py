@@ -101,17 +101,22 @@ def process_diary(database: Path, generate: DiaryGenerator) -> bool:
     return True
 
 
-async def run_diaries(database: Path, generate: DiaryGenerator, stop: asyncio.Event) -> None:
+async def run_diaries(database: Path, generate: DiaryGenerator | None, stop: asyncio.Event, *,
+                      proactive_tick: Callable[[], bool] | None = None) -> None:
     next_schedule = 0.0
+    next_proactive = 0.0
     while not stop.is_set():
         try:
-            if monotonic() >= next_schedule:
+            if generate is not None and monotonic() >= next_schedule:
                 await asyncio.to_thread(schedule_diaries, database)
                 next_schedule = monotonic() + 60
-            if not stop.is_set() and await asyncio.to_thread(process_diary, database, generate):
+            if proactive_tick is not None and not stop.is_set() and monotonic() >= next_proactive:
+                await asyncio.to_thread(proactive_tick)
+                next_proactive = monotonic() + 5
+            if generate is not None and not stop.is_set() and await asyncio.to_thread(process_diary, database, generate):
                 continue
         except sqlite3.Error:
-            logger.exception("Diary worker database operation failed")
+            logger.exception("Background worker database operation failed")
         try:
             await asyncio.wait_for(stop.wait(), timeout=1)
         except TimeoutError:

@@ -234,6 +234,39 @@ MIGRATIONS = (
             memory_id INTEGER REFERENCES memories(id)
         )""",
     ),
+    (
+        """CREATE TABLE proactive_settings (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id),
+            enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+            quiet_start INTEGER,
+            quiet_end INTEGER,
+            daily_limit INTEGER NOT NULL CHECK (daily_limit BETWEEN 1 AND 12),
+            cooldown_minutes INTEGER NOT NULL CHECK (cooldown_minutes BETWEEN 15 AND 1440),
+            target_device_id INTEGER REFERENCES devices(id),
+            revision INTEGER NOT NULL,
+            CHECK (enabled=0 OR target_device_id IS NOT NULL),
+            CHECK ((quiet_start IS NULL AND quiet_end IS NULL) OR
+                   (quiet_start IS NOT NULL AND quiet_end IS NOT NULL AND
+                    quiet_start BETWEEN 0 AND 1439 AND quiet_end BETWEEN 0 AND 1439 AND quiet_start<>quiet_end))
+        )""",
+        """CREATE TABLE proactive_notes (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            body TEXT NOT NULL,
+            due_at INTEGER NOT NULL,
+            resolved_at INTEGER
+        )""",
+        "CREATE INDEX proactive_notes_by_due ON proactive_notes(user_id, resolved_at, due_at, id)",
+        """CREATE TABLE proactive_runs (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            slot INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('running','silent','blocked','failed','published')),
+            published_at INTEGER,
+            UNIQUE(user_id, slot)
+        )""",
+        "CREATE INDEX proactive_published ON proactive_runs(user_id, published_at) WHERE status='published'",
+    ),
 )
 
 

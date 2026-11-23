@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -39,6 +40,7 @@ class EventDispatcher:
         self.loop = asyncio.get_running_loop()
         self.changed = asyncio.Event()
         self.subscribers: set[Subscriber] = set()
+        self.presence_lock = Lock()
         self.stopping = False
 
     def wake(self) -> None:
@@ -50,15 +52,22 @@ class EventDispatcher:
         if self.stopping:
             subscriber.close("close")
         else:
-            self.subscribers.add(subscriber)
+            with self.presence_lock:
+                self.subscribers.add(subscriber)
         try:
             yield subscriber
         finally:
-            self.subscribers.discard(subscriber)
+            with self.presence_lock:
+                self.subscribers.discard(subscriber)
+
+    def is_online(self, user_id: int, device_id: int) -> bool:
+        with self.presence_lock:
+            return any(sub.user_id == user_id and sub.device_id == device_id for sub in self.subscribers)
 
     def close_subscriber(self, subscriber: Subscriber, reason: str) -> None:
         subscriber.close(reason)
-        self.subscribers.discard(subscriber)
+        with self.presence_lock:
+            self.subscribers.discard(subscriber)
 
     def stop(self) -> None:
         self.stopping = True

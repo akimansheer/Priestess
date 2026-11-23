@@ -14,6 +14,7 @@ interface HistoryEntry {
   role: 'user' | 'assistant'
   reply_to_message_id: number | null
   failure_code: string | null
+  source: string
 }
 
 type ApiRequest = <T>(path: string, options?: RequestInit) => Promise<T>
@@ -120,6 +121,9 @@ export async function openChat(
         pending: '待处理', running: '正在回复', failed: '回复失败', completed: '已回复',
       }
       label.textContent = message.role === 'assistant' ? 'Priestess' : `你 · ${state[message.status] ?? message.status}`
+      if (message.role === 'assistant' && message.source === 'proactive') {
+        label.textContent += ' · 主动搭话'
+      }
       row.append(text, label)
       if (message.failure_code === 'context_too_long') {
         const hint = document.createElement('p')

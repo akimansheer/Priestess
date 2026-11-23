@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from threading import Event
 
@@ -19,6 +20,7 @@ from .maintenance import try_daily_backup
 from .memories import router as memories_router
 from .messages import router as messages_router
 from .observability import RequestLogMiddleware
+from .proactive import ProactiveGenerator, process_proactive, router as proactive_router
 from .qq import QQAdapter, QQSettings
 from .rate_limit import MessageRateLimit
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
@@ -35,6 +37,7 @@ def create_app(
     webhook_sender: Sender = mailbox_send,
     qq: QQSettings | None = None,
     generate_diary: DiaryGenerator | None = None,
+    generate_proactive: ProactiveGenerator | None = None,
 ) -> FastAPI:
     if any(type(limit) is not int or limit < 1 for limit in (messages_per_minute, max_user_messages)):
         raise ValueError("Message limits must be positive integers")
@@ -59,11 +62,14 @@ def create_app(
         announce_bootstrap()
         stop = asyncio.Event()
         worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds, dispatcher.wake))
-        diary_worker = None
-        if generate_diary is not None:
+        background_worker = None
+        if generate_diary is not None or generate_proactive is not None:
             with connect(database, write=True) as conn:
                 conn.execute("UPDATE background_jobs SET status='pending', lease_until=NULL WHERE status='running'")
-            diary_worker = asyncio.create_task(run_diaries(database, generate_diary, stop))
+                conn.execute("UPDATE proactive_runs SET status='blocked' WHERE status='running'")
+            tick = (partial(process_proactive, database, generate_proactive, dispatcher.is_online, dispatcher.wake)
+                    if generate_proactive is not None else None)
+            background_worker = asyncio.create_task(run_diaries(database, generate_diary, stop, proactive_tick=tick))
         senders: dict[tuple[str, str], Sender] = {}
         if webhook is not None:
             senders["webhook", webhook.bot_account_id] = webhook_sender
@@ -98,8 +104,8 @@ def create_app(
             try:
                 await worker
             finally:
-                if diary_worker is not None:
-                    await diary_worker
+                if background_worker is not None:
+                    await background_worker
                 if qq_listener is not None:
                     await qq_listener
                 dispatcher.stop()
@@ -119,6 +125,7 @@ def create_app(
     app.include_router(messages_router)
     app.include_router(memories_router)
     app.include_router(diaries_router)
+    app.include_router(proactive_router)
     app.include_router(events_router)
     app.include_router(actions_router)
     app.include_router(channels_router)

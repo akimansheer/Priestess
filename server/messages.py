@@ -102,7 +102,7 @@ def history(conversation_id: int, request: Request, device: Device) -> dict:
         require_conversation(conn, conversation_id, device)
         rows = conn.execute(
             """SELECT id AS message_id, sequence, body AS text, status, created_at,
-                      role, reply_to_message_id, failure_code
+                      role, reply_to_message_id, failure_code, source
                FROM messages WHERE conversation_id = ? ORDER BY sequence""",
             (conversation_id,),
         )

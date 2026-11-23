@@ -47,6 +47,28 @@
           <p id="pair-code" aria-live="polite"></p>
           <ul id="devices"></ul>
           <div id="action-results" aria-live="polite"></div>
+          <details>
+            <summary>主动搭话设置</summary>
+            <form id="proactive-settings">
+              <label>允许主动搭话 <input name="enabled" type="checkbox" /></label>
+              <label>目标网页终端 <select name="target_device_id"></select></label>
+              <label>静默开始 <input name="quiet_start" type="time" /></label>
+              <label>静默结束 <input name="quiet_end" type="time" /></label>
+              <p>静默时段使用你的时区。两项留空可关闭静默时段。</p>
+              <label>每日上限 <input name="daily_limit" type="number" min="1" max="12" required /></label>
+              <label>冷却分钟数 <input name="cooldown_minutes" type="number" min="15" max="1440" required /></label>
+              <button type="submit">保存主动搭话设置</button>
+            </form>
+            <h3>到期便条</h3>
+            <form id="proactive-note">
+              <label>便条内容 <textarea name="body" maxlength="300" required></textarea></label>
+              <label>多少分钟后到期 <input name="due_in_minutes" type="number" min="0" max="10080" value="0" required /></label>
+              <button type="submit">保存便条</button>
+            </form>
+            <button id="refresh-proactive-notes" type="button">刷新便条</button>
+            <p id="proactive-feedback" role="status"></p>
+            <ul id="proactive-notes"></ul>
+          </details>
           <section aria-labelledby="role-settings-title">
             <h2 id="role-settings-title">角色状态与作息</h2>
             <form id="role-settings">
