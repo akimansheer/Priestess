@@ -8,14 +8,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
 from .database import connect
-from .devices import require_device
+from .devices import require_admin, require_device
 from .event_store import bounds
 from .memories import capture_memory
 from .replies import CONTEXT_TOO_LONG, SHORTEN_INPUT
+from .role_state import RoleSettings, read_role_state, save_role_state
 
 router = APIRouter(prefix="/api")
 logger = logging.getLogger("uvicorn.error")
 Device = Annotated[sqlite3.Row, Depends(require_device)]
+Admin = Annotated[sqlite3.Row, Depends(require_admin)]
 
 
 class MessageSubmission(BaseModel):
@@ -75,6 +77,25 @@ def default_conversation(request: Request, device: Device) -> dict:
         return {"conversation_id": conversation_for_user(conn, device["user_id"])}
 
 
+@router.get("/role-state")
+def get_role_state(request: Request, device: Device) -> dict:
+    with connect(request.app.state.database) as conn:
+        return read_role_state(conn, device["user_id"])
+
+
+@router.put("/role-state")
+def set_role_state(settings: RoleSettings, request: Request, admin: Admin) -> dict:
+    user_id = admin["user_id"]
+    with connect(request.app.state.database, write=True, on_commit=request.app.state.events.wake) as conn:
+        save_role_state(conn, user_id, settings)
+        state = read_role_state(conn, user_id)
+        conn.execute(
+            "INSERT INTO events(user_id, conversation_id, kind, payload) VALUES (?, ?, 'role_state.changed', ?)",
+            (user_id, conversation_for_user(conn, user_id), json.dumps({"revision": state["revision"]})),
+        )
+        return state
+
+
 @router.get("/conversations/{conversation_id}/history")
 def history(conversation_id: int, request: Request, device: Device) -> dict:
     with connect(request.app.state.database) as conn:
@@ -98,7 +119,8 @@ def history(conversation_id: int, request: Request, device: Device) -> dict:
         ).fetchall()
         return {"messages": [dict(row) for row in rows], "event_cursor": cursor,
                 "avatar_visible": bool(avatar["avatar_visible"]), "avatar_action_id": applied,
-                "actions": [dict(row) for row in actions]}
+                "actions": [dict(row) for row in actions],
+                "role_state": read_role_state(conn, device["user_id"])}
 
 
 @router.post("/messages", status_code=202)

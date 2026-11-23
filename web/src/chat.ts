@@ -1,4 +1,5 @@
 import { ApiError } from './api'
+import { roleStateText, type RoleState } from './roleState'
 
 interface Submission {
   conversation_id: number
@@ -27,6 +28,7 @@ interface Snapshot {
   avatar_visible: boolean
   avatar_action_id: number
   actions: DeviceAction[]
+  role_state: RoleState
 }
 
 let activeChat = 0
@@ -49,6 +51,8 @@ export async function openChat(
   const feedback = document.querySelector<HTMLParagraphElement>('#message-feedback')!
   const syncStatus = document.querySelector<HTMLParagraphElement>('#sync-status')!
   const avatar = document.querySelector<HTMLElement>('#avatar')!
+  const roleStatus = document.querySelector<HTMLParagraphElement>('#role-state')!
+  roleStatus.textContent = ''
   const { conversation_id } = await api<{ conversation_id: number }>(
     '/api/conversations/default', { method: 'POST' },
   )
@@ -62,6 +66,15 @@ export async function openChat(
   let recovering = false
   let lastApplied = 0
   let actionQueue = Promise.resolve()
+  let displayedState: RoleState | undefined
+
+  function showRoleState(state: RoleState): void {
+    if (chatId !== activeChat || lifecycle.signal.aborted) return
+    if (displayedState && (state.revision < displayedState.revision ||
+      (state.revision === displayedState.revision && state.observed_at < displayedState.observed_at))) return
+    displayedState = state
+    roleStatus.textContent = roleStateText(state)
+  }
 
   function applyAction(action: DeviceAction): void {
     actionQueue = actionQueue.then(async () => {
@@ -83,10 +96,11 @@ export async function openChat(
 
   async function renderHistory(): Promise<number> {
     const requestId = ++revision
-    const { messages, event_cursor, avatar_visible, avatar_action_id, actions } = await api<Snapshot>(
+    const { messages, event_cursor, avatar_visible, avatar_action_id, actions, role_state } = await api<Snapshot>(
       `/api/conversations/${conversation_id}/history`, { signal: AbortSignal.timeout(8000) },
     )
     if (chatId !== activeChat || requestId !== revision) return event_cursor
+    showRoleState(role_state)
     if (avatar_action_id >= lastApplied) {
       lastApplied = avatar_action_id
       avatar.hidden = !avatar_visible
@@ -176,7 +190,8 @@ export async function openChat(
       syncStatus.textContent = '同步连接已中断'
       scheduleRecovery()
     }
-    for (const kind of ['message.created', 'reply.started', 'reply.completed', 'reply.failed', 'reply.queued']) {
+    for (const kind of ['message.created', 'reply.started', 'reply.completed', 'reply.failed', 'reply.queued',
+      'role_state.changed']) {
       source.addEventListener(kind, refreshFromEvents)
     }
     source.addEventListener('device.action', event => applyAction(JSON.parse(event.data)))
@@ -216,6 +231,13 @@ export async function openChat(
   }
 
   const listener = { signal: lifecycle.signal }
+  const roleTimer = setInterval(() => {
+    if (!navigator.onLine || document.visibilityState !== 'visible') return
+    void api<RoleState>('/api/role-state', {
+      signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(4000)]),
+    }).then(showRoleState).catch(() => {})
+  }, 30000)
+  lifecycle.signal.addEventListener('abort', () => clearInterval(roleTimer), { once: true })
   window.addEventListener('offline', () => {
     clearTimeout(recoveryTimer)
     stream?.close()

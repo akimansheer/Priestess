@@ -3,6 +3,8 @@ import { openChat } from './chat'
 import { api } from './api'
 import { renderChannels } from './channels'
 import { renderMemories } from './memories'
+import { renderRoleSettings } from './roleState'
+import { renderDiaries } from './diaries'
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!
 const account = document.querySelector<HTMLElement>('#account')!
@@ -97,6 +99,7 @@ async function renderAccount(): Promise<void> {
     management.hidden = true
     document.querySelector<HTMLElement>('#chat')!.hidden = true
     document.querySelector<HTMLElement>('#avatar')!.hidden = true
+    document.querySelector<HTMLElement>('#diary-panel')!.hidden = true
     return
   }
   if (!response.ok) throw new Error('无法读取当前设备')
@@ -109,7 +112,9 @@ async function renderAccount(): Promise<void> {
     await renderDevices(device)
     await run(() => renderChannels(run))
     await run(() => renderMemories(run))
+    await run(() => renderRoleSettings(run))
   }
+  await run(() => renderDiaries(device.is_admin, run))
   await openChat(device.id, api, () => run(renderAccount))
 }
 

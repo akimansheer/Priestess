@@ -190,6 +190,50 @@ MIGRATIONS = (
             PRIMARY KEY (conversation_id, message_id)
         )""",
     ),
+    (
+        """CREATE TABLE role_state (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id),
+            mood TEXT NOT NULL CHECK (mood IN ('calm', 'happy', 'quiet', 'tired')),
+            rest_start INTEGER,
+            rest_end INTEGER,
+            revision INTEGER NOT NULL CHECK (revision > 0),
+            CHECK ((rest_start IS NULL AND rest_end IS NULL) OR
+                   (rest_start IS NOT NULL AND rest_end IS NOT NULL AND
+                    rest_start BETWEEN 0 AND 1439 AND rest_end BETWEEN 0 AND 1439 AND rest_start <> rest_end))
+        )""",
+    ),
+    (
+        """CREATE TABLE background_jobs (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            local_date TEXT NOT NULL,
+            start_at INTEGER NOT NULL,
+            end_at INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','completed','failed')),
+            attempt INTEGER NOT NULL DEFAULT 0,
+            lease_until INTEGER,
+            cursor INTEGER NOT NULL DEFAULT 0,
+            draft TEXT NOT NULL DEFAULT '',
+            UNIQUE(user_id, local_date)
+        )""",
+        """CREATE TABLE diary_entries (
+            job_id INTEGER PRIMARY KEY REFERENCES background_jobs(id),
+            body TEXT NOT NULL
+        )""",
+        """CREATE TABLE diary_sources (
+            job_id INTEGER NOT NULL REFERENCES background_jobs(id),
+            message_id INTEGER NOT NULL REFERENCES messages(id),
+            PRIMARY KEY (job_id, message_id)
+        )""",
+        "CREATE INDEX diaries_by_source ON diary_sources(message_id, job_id)",
+        """CREATE TABLE diary_growth (
+            job_id INTEGER PRIMARY KEY REFERENCES background_jobs(id),
+            body TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending','persona','memory','rolled_back')),
+            memory_id INTEGER REFERENCES memories(id)
+        )""",
+    ),
 )
 
 

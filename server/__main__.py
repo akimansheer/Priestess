@@ -130,7 +130,8 @@ def main() -> None:
         except (TypeError, ValueError) as exc:
             parser.error(str(exc))
         # Both provider attempts share generate.timeout. Keep time for the database commit.
-        app = create_app(database, generate, lease_seconds=generate.timeout + 30, **app_options)
+        app = create_app(database, generate, lease_seconds=generate.timeout + 30,
+                         generate_diary=generate.generate_diary, **app_options)
     elif provider == "fixed":
         app = create_app(database, **app_options)
     else:

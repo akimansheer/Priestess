@@ -24,6 +24,7 @@
         </figure>
         <section id="chat" aria-labelledby="chat-title" hidden>
           <h2 id="chat-title">私人会话</h2>
+          <p id="role-state"></p>
           <p id="sync-status" role="status">正在连接同步…</p>
           <button id="refresh-history" type="button">刷新记录</button>
           <ol id="history" aria-live="polite"></ol>
@@ -33,12 +34,38 @@
           </form>
           <p id="message-feedback" role="status"></p>
         </section>
+        <details id="diary-panel" hidden>
+          <summary>私人日记</summary>
+          <button id="refresh-diaries" type="button">刷新日记</button>
+          <button id="queue-diary" type="button" hidden>生成上一日的日记</button>
+          <p id="diary-feedback" role="status"></p>
+          <ul id="diaries"></ul>
+        </details>
         <section id="management" aria-labelledby="devices-title" hidden>
           <h2 id="devices-title">设备管理</h2>
           <button id="issue-code" type="button">生成配对码</button>
           <p id="pair-code" aria-live="polite"></p>
           <ul id="devices"></ul>
           <div id="action-results" aria-live="polite"></div>
+          <section aria-labelledby="role-settings-title">
+            <h2 id="role-settings-title">角色状态与作息</h2>
+            <form id="role-settings">
+              <label>心情
+                <select name="mood">
+                  <option value="calm">平静</option>
+                  <option value="happy">愉快</option>
+                  <option value="quiet">安静</option>
+                  <option value="tired">疲倦</option>
+                </select>
+              </label>
+              <label>IANA 时区 <input name="timezone" placeholder="Asia/Shanghai" maxlength="100" required /></label>
+              <label>休息开始 <input name="rest_start" type="time" /></label>
+              <label>休息结束 <input name="rest_end" type="time" /></label>
+              <p>将两项时间留空可关闭作息。</p>
+              <button type="submit">保存角色状态</button>
+            </form>
+            <p id="role-settings-feedback" role="status"></p>
+          </section>
           <h2 id="channels-title">渠道绑定</h2>
           <label for="binding-channel">渠道</label>
           <select id="binding-channel">

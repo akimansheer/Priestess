@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from .database import connect
 from .devices import require_admin
+from .diary_store import withdraw_diary_sources
 from .summaries import invalidate_summaries
 
 router = APIRouter(prefix="/api/memories")
@@ -69,6 +70,7 @@ def save_memory(
     if previous is not None:
         conn.execute("UPDATE memories SET status = 'superseded', updated_at = unixepoch() WHERE id = ?",
                      (previous["id"],))
+        withdraw_diary_sources(conn, previous["source_message_id"])
     row = conn.execute(
         """INSERT INTO memories (user_id, kind, body, status, source_message_id, captured, replaces_id, revision)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *""",
@@ -91,6 +93,33 @@ def capture_memory(conn: sqlite3.Connection, user_id: int, message_id: int, text
         save_memory(conn, user_id, kind, body, status="pending", source_message_id=message_id, captured=True)
 
 
+def search_terms(text: str) -> list[tuple[str, int]]:
+    terms: dict[str, int] = {}
+    for match in SEARCH_RUN.finditer(text):
+        run = match[0]
+        if run.isascii():
+            terms.setdefault(run.lower(), len(run))
+        else:
+            for width in (2, 3):
+                for offset in range(len(run) - width + 1):
+                    terms.setdefault(run[offset:offset + width], width)
+    # Keep the start and end of long requests represented in the lookup.
+    selected = list(terms.items())
+    if len(selected) > 64:
+        selected = selected[:32] + selected[-32:]
+    return selected
+
+
+def search_parameters(text: str) -> tuple[str, list[str | int]]:
+    selected = search_terms(text)
+    values = ", ".join("(?, ?)" for _ in selected)
+    params: list[str | int] = []
+    for term, weight in selected:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        params.extend((f"%{escaped}%", weight))
+    return values, params
+
+
 def memory_context(
     conn: sqlite3.Connection, conversation_id: int, text: str,
 ) -> tuple[str, list[str]]:
@@ -107,27 +136,9 @@ def memory_context(
     if len(preference_text) > 500:
         preferences.pop("distance", None)
         preference_text = json.dumps(preferences, ensure_ascii=False) if preferences else ""
-
-    terms: dict[str, int] = {}
-    for match in SEARCH_RUN.finditer(text):
-        run = match[0]
-        if run.isascii():
-            terms.setdefault(run.lower(), len(run))
-        else:
-            for width in (2, 3):
-                for offset in range(len(run) - width + 1):
-                    terms.setdefault(run[offset:offset + width], width)
-    if not terms:
+    values, params = search_parameters(text)
+    if not params:
         return preference_text, []
-    # Keep the start and end of long requests represented in the lookup.
-    selected = list(terms.items())
-    if len(selected) > 64:
-        selected = selected[:32] + selected[-32:]
-    values = ", ".join("(?, ?)" for _ in selected)
-    params: list[str | int] = []
-    for term, weight in selected:
-        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        params.extend((f"%{escaped}%", weight))
     rows = conn.execute(
         rf"""WITH terms(pattern, weight) AS (VALUES {values})
             SELECT m.kind, m.body FROM memories m JOIN terms ON m.body LIKE terms.pattern ESCAPE '\'
@@ -203,7 +214,8 @@ def correct_memory(memory_id: int, body: MemoryBody, request: Request, admin: Ad
 @router.delete("/{memory_id}", status_code=204)
 def delete_memory(memory_id: int, request: Request, admin: Admin) -> Response:
     with connect(request.app.state.database, write=True) as conn:
-        owned_memory(conn, admin["user_id"], memory_id)
+        row = owned_memory(conn, admin["user_id"], memory_id)
         conn.execute("UPDATE memories SET status = 'deleted', updated_at = unixepoch() WHERE id = ?", (memory_id,))
+        withdraw_diary_sources(conn, row["source_message_id"])
         invalidate_summaries(conn, admin["user_id"])
     return Response(status_code=204)
