@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from .database import connect
-from .messages import Device
+from .messages import Device, conversation_for_user
 
 router = APIRouter(prefix="/api")
 ACTION_TTL = 15
@@ -26,24 +26,25 @@ def create_action(device_id: int, body: ActionSubmission, request: Request, devi
             (device_id, device["user_id"]),
         ).fetchone() is None:
             raise HTTPException(404, "设备不存在")
-        conn.execute(
-            "INSERT INTO conversations (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
-            (device["user_id"],),
-        )
-        conversation = conn.execute(
-            "SELECT id FROM conversations WHERE user_id = ?", (device["user_id"],)
-        ).fetchone()
-        action = conn.execute(
-            """INSERT INTO device_actions (device_id, kind, expires_at)
-               VALUES (?, ?, unixepoch() + ?) RETURNING id AS action_id, kind, expires_at""",
-            (device_id, body.kind, ACTION_TTL),
-        ).fetchone()
-        conn.execute(
-            """INSERT INTO events (user_id, conversation_id, kind, payload, target_device_id, expires_at)
-               VALUES (?, ?, 'device.action', ?, ?, ?)""",
-            (device["user_id"], conversation["id"], json.dumps(dict(action)), device_id, action["expires_at"]),
-        )
-        return {**dict(action), "status": "submitted"}
+        return queue_action(conn, device["user_id"], device_id, body.kind)
+
+
+def queue_action(
+    conn: sqlite3.Connection, user_id: int, device_id: int, kind: str,
+) -> dict:
+    """Queue an action for a device already authorized in this transaction."""
+    conversation_id = conversation_for_user(conn, user_id)
+    action = conn.execute(
+        """INSERT INTO device_actions (device_id, kind, expires_at)
+           VALUES (?, ?, unixepoch() + ?) RETURNING id AS action_id, kind, expires_at""",
+        (device_id, kind, ACTION_TTL),
+    ).fetchone()
+    conn.execute(
+        """INSERT INTO events (user_id, conversation_id, kind, payload, target_device_id, expires_at)
+           VALUES (?, ?, 'device.action', ?, ?, ?)""",
+        (user_id, conversation_id, json.dumps(dict(action)), device_id, action["expires_at"]),
+    )
+    return {**dict(action), "status": "submitted"}
 
 
 @router.get("/actions/{action_id}")

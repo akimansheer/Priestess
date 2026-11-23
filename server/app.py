@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -16,6 +17,7 @@ from .events import EventDispatcher, router as events_router
 from .maintenance import try_daily_backup
 from .messages import router as messages_router
 from .observability import RequestLogMiddleware
+from .qq import QQAdapter, QQSettings
 from .rate_limit import MessageRateLimit
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
 from .webhook import TestDelivery, WebhookSettings, mailbox_send, webhook_router
@@ -29,6 +31,7 @@ def create_app(
     webhook: WebhookSettings | None = None,
     webhook_collector: Callable[[TestDelivery], None] | None = None,
     webhook_sender: Sender = mailbox_send,
+    qq: QQSettings | None = None,
 ) -> FastAPI:
     if any(type(limit) is not int or limit < 1 for limit in (messages_per_minute, max_user_messages)):
         raise ValueError("Message limits must be positive integers")
@@ -37,6 +40,7 @@ def create_app(
     if not (frontend / "index.html").is_file():
         raise RuntimeError("Frontend build missing. Run npm.cmd ci and npm.cmd run build in web/.")
     router, announce_bootstrap = device_router(database)
+    qq_adapter = QQAdapter(qq) if qq is not None else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -52,10 +56,21 @@ def create_app(
         announce_bootstrap()
         stop = asyncio.Event()
         worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds, dispatcher.wake))
-        deliveries = (
-            asyncio.create_task(run_deliveries(database, {("webhook", webhook.bot_account_id): webhook_sender}, stop))
-            if webhook is not None else None
-        )
+        senders: dict[tuple[str, str], Sender] = {}
+        if webhook is not None:
+            senders["webhook", webhook.bot_account_id] = webhook_sender
+        qq_stop = Event()
+        qq_listener = None
+        if qq_adapter is not None:
+            senders["qq", qq_adapter.settings.bot_account_id] = qq_adapter.send
+            qq_listener = asyncio.create_task(asyncio.to_thread(
+                qq_adapter.listen, database, qq_stop, dispatcher.wake, max_user_messages,
+            ))
+        deliveries = asyncio.create_task(run_deliveries(
+            database, senders, stop, available=lambda channel: (
+                channel != "qq" or (qq_adapter is not None and qq_adapter.ready.is_set())
+            ),
+        )) if senders else None
 
         async def maintain_backups(directory: Path) -> None:
             while not stop.is_set():
@@ -70,10 +85,13 @@ def create_app(
         try:
             yield
         finally:
+            qq_stop.set()
             stop.set()
             try:
                 await worker
             finally:
+                if qq_listener is not None:
+                    await qq_listener
                 dispatcher.stop()
                 await dispatch_task
                 if backups is not None:
@@ -105,8 +123,11 @@ def create_app(
                 """SELECT MAX(COALESCE((SELECT MAX(id) FROM events), 0),
                               COALESCE((SELECT MAX(pruned_through) FROM event_watermarks), 0))"""
             ).fetchone()[0]
-        return {"status": "ok", "schema_version": app.state.schema_version,
-                "job_backlog": pending, "last_event_id": latest}
+        result = {"status": "ok", "schema_version": app.state.schema_version,
+                  "job_backlog": pending, "last_event_id": latest}
+        if qq_adapter is not None:
+            result["qq"] = "online" if qq_adapter.ready.is_set() else "offline"
+        return result
 
     app.mount("/", StaticFiles(directory=frontend, html=True), name="web")
     return app

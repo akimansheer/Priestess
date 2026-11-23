@@ -16,6 +16,11 @@ max_user_messages = 5000
 enabled = false
 bot_account_id = "local-test"
 
+[qq]
+enabled = false
+bot_account_id = ""
+url = "ws://127.0.0.1:3001"
+
 [model]
 provider = "fixed"
 name = "deepseek-flash"

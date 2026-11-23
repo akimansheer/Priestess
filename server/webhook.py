@@ -120,11 +120,19 @@ def webhook_router(
             accept_event, database, event, on_event=request.app.state.events.wake,
             max_user_messages=request.app.state.max_user_messages,
         )
-        response = asdict(result)
-        if result.status in {"bound", "accepted"}:
+        response = {"status": result.status, "event_id": result.event_id}
+        if result.action_id is not None:
+            response["action_id"] = result.action_id
+        reply_text = {
+            "bound": "测试渠道已绑定",
+            "accepted": "测试渠道已收到消息",
+            "action_submitted": "设备指令已受理",
+            "action_rejected": "设备指令已拒绝，请检查设备名称",
+        }.get(result.status)
+        if reply_text is not None:
             delivery = TestDelivery(
                 event.bot_account_id, event.conversation_ref, event.external_message_id,
-                "测试渠道已绑定" if result.status == "bound" else "测试渠道已收到消息",
+                reply_text,
             )
             if collect is not None:
                 await run_in_threadpool(collect, delivery)

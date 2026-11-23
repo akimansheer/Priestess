@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StringConstraints
 
+from .actions import queue_action
 from .database import connect
 from .devices import PAIRING_TTL, digest, require_admin
 from .messages import conversation_for_user, queue_message, user_message_count
@@ -18,6 +19,7 @@ Channel = Literal["qq", "wechat", "webhook"]
 Reference = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 Admin = Annotated[sqlite3.Row, Depends(require_admin)]
 router = APIRouter(prefix="/api/channels")
+DEVICE_COMMANDS = {"/出现": "show", "/隐藏": "hide"}
 
 
 class BindingCodeRequest(BaseModel):
@@ -39,9 +41,10 @@ class ChannelEvent(BaseModel):
 class InboundResult:
     status: Literal[
         "ignored", "unbound", "invalid_code", "already_bound", "duplicate", "bound", "accepted",
-        "conversation_full",
+        "conversation_full", "action_submitted", "action_rejected",
     ]
     event_id: int | None = None
+    action_id: int | None = None
 
 
 def accept_event(
@@ -54,6 +57,7 @@ def accept_event(
 
     command, *args = event.text.split(maxsplit=1)
     is_bind = command == "/绑定"
+    action_kind = DEVICE_COMMANDS.get(command) if event.channel in ("qq", "webhook") else None
     identity = (event.channel, event.bot_account_id, event.sender_ref)
     with connect(database, write=True, on_commit=on_event) as conn:
         duplicate = conn.execute(
@@ -90,9 +94,10 @@ def accept_event(
         elif active:
             binding_id = active["id"]
             user_id = active["user_id"]
-            conversation_id = conversation_for_user(conn, user_id)
-            if user_message_count(conn, conversation_id) >= max_user_messages:
-                return InboundResult("conversation_full")
+            if action_kind is None:
+                conversation_id = conversation_for_user(conn, user_id)
+                if user_message_count(conn, conversation_id) >= max_user_messages:
+                    return InboundResult("conversation_full")
         else:
             return InboundResult("unbound")
 
@@ -101,8 +106,18 @@ def accept_event(
                                           conversation_ref, external_message_id, kind, text)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (binding_id, *identity, event.conversation_ref, event.external_message_id,
-             "binding" if is_bind else "message", None if is_bind else event.text),
+             "binding" if is_bind else ("action" if action_kind else "message"),
+             None if is_bind else event.text),
         ).lastrowid
+        if action_kind is not None:
+            target = conn.execute(
+                "SELECT id FROM devices WHERE user_id = ? AND name = ? AND revoked_at IS NULL",
+                (user_id, args[0] if args else ""),
+            ).fetchone()
+            if target is None:
+                return InboundResult("action_rejected", event_id)
+            action = queue_action(conn, user_id, target["id"], action_kind)
+            return InboundResult("action_submitted", event_id, action["action_id"])
         if not is_bind:
             message = queue_message(
                 conn, user_id=user_id, conversation_id=conversation_id, device_id=None,

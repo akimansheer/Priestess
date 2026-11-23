@@ -11,6 +11,7 @@ import uvicorn
 from .app import create_app
 from .deepseek import DeepSeek
 from .maintenance import DatabaseInUse, database_lock, maintenance_path, promote_device
+from .qq import QQSettings
 from .webhook import WebhookSettings, is_loopback
 
 
@@ -103,6 +104,16 @@ def main() -> None:
         except ValueError as exc:
             parser.error(str(exc))
     provider = model.get("provider", "fixed")
+    qq = config.get("qq", {})
+    if qq.get("enabled", False):
+        try:
+            app_options["qq"] = QQSettings(
+                qq.get("bot_account_id", ""),
+                os.environ.get("PRIESTESS_ONEBOT_TOKEN", ""),
+                qq.get("url", "ws://127.0.0.1:3001"),
+            )
+        except (TypeError, ValueError) as exc:
+            parser.error(str(exc))
     if provider == "deepseek":
         generate = DeepSeek(
             api_key=os.environ.get("DEEPSEEK_API_KEY", "").strip(),

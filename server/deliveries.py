@@ -103,10 +103,13 @@ def process_delivery(database: Path, channel: str, bot_account_id: str, sender: 
 
 async def run_deliveries(
     database: Path, adapters: dict[tuple[str, str], Sender], stop: asyncio.Event,
+    *, available: Callable[[str], bool] | None = None,
 ) -> None:
     while not stop.is_set():
         worked = False
         for (channel, bot), sender in adapters.items():
+            if available is not None and not available(channel):
+                continue
             try:
                 worked |= await asyncio.to_thread(process_delivery, database, channel, bot, sender)
             except sqlite3.Error:

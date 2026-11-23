@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from server.database import connect
 from server.webhook import MAX_BODY_BYTES, WebhookSettings
+from conftest import add_other_user, pair
 from test_channels import issue
 
 PATH = "/api/channels/webhook/events"
@@ -40,6 +41,51 @@ def test_webhook_disabled_by_default(session):
     _, client, _ = session
     assert PATH not in client.get("/openapi.json").json()["paths"]
     assert send(client, payload("test", "disabled")).status_code in (404, 405)
+
+
+def test_webhook_device_commands_are_owned_deduplicated_and_expire(harness):
+    with harness(webhook=WebhookSettings(SECRET)) as (app, admin, db):
+        target, target_cookie = pair(admin, "书房 电脑")
+        _, other_cookie = pair(admin, "其他设备")
+        revoked, _ = pair(admin, "已撤销")
+        assert admin.delete(f"/api/devices/{revoked}").status_code == 204
+        add_other_user(db)
+
+        with closing(TestClient(app, client=("127.0.0.1", 12345))) as caller:
+            show = payload("/出现 书房 电脑", "show")
+            assert send(caller, show).json()["status"] == "unbound"
+            code = issue(admin, "webhook")
+            assert send(caller, payload(f"/绑定 {code}", "binding")).json()["status"] == "bound"
+            for i, name in enumerate(("", "other", "已撤销", "不存在")):
+                rejected = send(caller, payload(f"/出现 {name}", f"rejected-{i}")).json()
+                assert rejected["status"] == "action_rejected"
+                assert "拒绝" in rejected["reply"]["text"]
+            submitted = send(caller, show).json()
+            assert submitted["status"] == "action_submitted"
+            assert "受理" in submitted["reply"]["text"]
+            assert send(caller, show).json()["status"] == "duplicate"
+            show_id = submitted["action_id"]
+            assert caller.post(f"/api/actions/{show_id}/ack", headers={"Cookie": other_cookie}).json() == {
+                "apply": False,
+            }
+            assert caller.post(f"/api/actions/{show_id}/ack", headers={"Cookie": target_cookie}).json() == {
+                "apply": True, "avatar_visible": True,
+            }
+            hide = send(caller, payload("/隐藏 书房 电脑", "hide")).json()["action_id"]
+            assert caller.post(f"/api/actions/{hide}/ack", headers={"Cookie": target_cookie}).json() == {
+                "apply": True, "avatar_visible": False,
+            }
+            expired = send(caller, payload("/出现 书房 电脑", "offline")).json()["action_id"]
+            with connect(db, write=True) as conn:
+                conn.execute("UPDATE device_actions SET expires_at = unixepoch() WHERE id = ?", (expired,))
+                events = conn.execute("SELECT target_device_id FROM events WHERE kind='device.action'").fetchall()
+                assert [row[0] for row in events] == [target] * 3
+                assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+            assert admin.get(f"/api/actions/{expired}").json()["status"] == "expired"
+            assert caller.post(f"/api/actions/{expired}/ack", headers={"Cookie": target_cookie}).json() == {
+                "apply": False,
+            }
+            assert send(caller, payload("普通聊天", "chat")).json()["status"] == "accepted"
 
 
 def test_webhook_binding_intake_reply_routing_and_replay(harness):
