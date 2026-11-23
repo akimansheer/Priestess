@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import logging
 import os
 import secrets
 import sqlite3
@@ -9,7 +10,7 @@ from pathlib import Path
 import uvicorn
 
 from .app import create_app
-from .deepseek import DeepSeek
+from .deepseek import DEFAULT_PERSONA_VERSION, DeepSeek
 from .maintenance import DatabaseInUse, database_lock, maintenance_path, promote_device
 from .qq import QQSettings
 from .webhook import WebhookSettings, is_loopback
@@ -115,15 +116,18 @@ def main() -> None:
         except (TypeError, ValueError) as exc:
             parser.error(str(exc))
     if provider == "deepseek":
-        generate = DeepSeek(
-            api_key=os.environ.get("DEEPSEEK_API_KEY", "").strip(),
-            model=model.get("name", "deepseek-flash"),
-            timeout=model.get("timeout_seconds", 30),
-            context_chars=model.get("context_chars", 16000),
-            recent_turns=model.get("recent_turns", 8),
-            max_tokens=model.get("max_tokens", 512),
-            persona_version=model.get("persona_version", "priestess-v1"),
-        )
+        try:
+            generate = DeepSeek(
+                api_key=os.environ.get("DEEPSEEK_API_KEY", "").strip(),
+                model=model.get("name", "deepseek-flash"),
+                timeout=model.get("timeout_seconds", 30),
+                context_chars=model.get("context_chars", 16000),
+                recent_turns=model.get("recent_turns", 8),
+                max_tokens=model.get("max_tokens", 512),
+                persona_version=model.get("persona_version", DEFAULT_PERSONA_VERSION),
+            )
+        except (TypeError, ValueError) as exc:
+            parser.error(str(exc))
         app = create_app(database, generate, lease_seconds=generate.timeout + 30, **app_options)
     elif provider == "fixed":
         app = create_app(database, **app_options)
@@ -136,6 +140,8 @@ def main() -> None:
     ))
     try:
         with database_lock(database):
+            if provider == "deepseek":
+                logging.getLogger("uvicorn.error").info("DeepSeek persona version: %s", generate.persona_version)
             asyncio.run(serve(server, database))
     except DatabaseInUse as exc:
         parser.exit(1, f"{exc}\n")

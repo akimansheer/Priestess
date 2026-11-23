@@ -1,5 +1,5 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -10,6 +10,9 @@ ENDPOINT = "https://api.deepseek.com/chat/completions"
 SUMMARY_LIMIT = 1200
 SUMMARY_ROWS = 50
 PERSONA_LIMIT = 2000
+DEFAULT_PERSONA_VERSION = "priestess-v1"
+PERSONA_VERSIONS = (DEFAULT_PERSONA_VERSION, "priestess-v2")
+PERSONA_DIRECTORY = Path(__file__).with_name("personas")
 Message = dict[str, str]
 
 
@@ -21,7 +24,8 @@ class DeepSeek:
     context_chars: int = 16000
     recent_turns: int = 8
     max_tokens: int = 512
-    persona_version: str = "priestess-v1"
+    persona_version: str = DEFAULT_PERSONA_VERSION
+    _persona: str = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.api_key or not self.model.strip():
@@ -30,15 +34,25 @@ class DeepSeek:
             raise ValueError("DeepSeek timeout_seconds must be 5–120 and max_tokens 1–4096")
         if not 12000 <= self.context_chars <= 100000 or not 1 <= self.recent_turns <= 32:
             raise ValueError("DeepSeek context_chars must be 12000–100000 and recent_turns 1–32")
-        if self.persona_version != "priestess-v1":
-            raise ValueError("Unknown persona version")
+        if self.persona_version not in PERSONA_VERSIONS:
+            raise ValueError(f"Unknown model.persona_version {self.persona_version!r}. "
+                             f"Choose {', '.join(PERSONA_VERSIONS)}")
+
+        path = PERSONA_DIRECTORY / f"{self.persona_version}.md"
+        try:
+            persona = path.read_text(encoding="utf-8").strip()
+        except UnicodeError as exc:
+            raise ValueError(f"Persona card must be UTF-8 ({path})") from exc
+        except OSError as exc:
+            raise ValueError(f"Cannot read persona card ({path}): {exc.strerror}") from exc
+        if not persona:
+            raise ValueError(f"Persona card is empty ({path})")
+        if len(persona) > PERSONA_LIMIT:
+            raise ValueError(f"Persona card exceeds {PERSONA_LIMIT} characters ({path})")
+        object.__setattr__(self, "_persona", persona)
 
     def messages(self, turn: ReplyInput) -> list[Message]:
-        persona = (Path(__file__).with_name("personas") / f"{self.persona_version}.md").read_text(
-            encoding="utf-8"
-        ).strip()
-        if not persona or len(persona) > PERSONA_LIMIT:
-            raise ValueError("Persona card is empty or too long")
+        persona = self._persona
         with connect(turn.database) as conn:
             rows = conn.execute(
                 """SELECT u.body AS user_text, a.body AS reply
