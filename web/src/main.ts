@@ -2,6 +2,7 @@ import './style.css'
 import { openChat } from './chat'
 import { api } from './api'
 import { renderChannels } from './channels'
+import { renderMemories } from './memories'
 
 const status = document.querySelector<HTMLParagraphElement>('#status')!
 const account = document.querySelector<HTMLElement>('#account')!
@@ -107,6 +108,7 @@ async function renderAccount(): Promise<void> {
   if (device.is_admin) {
     await renderDevices(device)
     await run(() => renderChannels(run))
+    await run(() => renderMemories(run))
   }
   await openChat(device.id, api, () => run(renderAccount))
 }

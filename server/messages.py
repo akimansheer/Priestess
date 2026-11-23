@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, StringConstraints
 from .database import connect
 from .devices import require_device
 from .event_store import bounds
+from .memories import capture_memory
+from .replies import CONTEXT_TOO_LONG, SHORTEN_INPUT
 
 router = APIRouter(prefix="/api")
 logger = logging.getLogger("uvicorn.error")
@@ -45,6 +47,8 @@ def queue_message(
            RETURNING id, sequence, status, created_at""",
         (conversation_id, device_id, client_id, text, source, external_id, conversation_id),
     ).fetchone()
+    if source in ("web", "qq"):
+        capture_memory(conn, user_id, row["id"], text)
     conn.execute("INSERT INTO jobs (message_id) VALUES (?)", (row["id"],))
     event = {"message_id": row["id"], "sequence": row["sequence"], "text": text, "role": "user",
              "status": row["status"], "created_at": row["created_at"]}
@@ -77,7 +81,7 @@ def history(conversation_id: int, request: Request, device: Device) -> dict:
         require_conversation(conn, conversation_id, device)
         rows = conn.execute(
             """SELECT id AS message_id, sequence, body AS text, status, created_at,
-                      role, reply_to_message_id
+                      role, reply_to_message_id, failure_code
                FROM messages WHERE conversation_id = ? ORDER BY sequence""",
             (conversation_id,),
         )
@@ -130,7 +134,7 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
 def retry(message_id: int, request: Request, device: Device) -> dict:
     with connect(request.app.state.database, write=True, on_commit=request.app.state.events.wake) as conn:
         row = conn.execute(
-            """SELECT messages.status, messages.conversation_id FROM messages
+            """SELECT messages.status, messages.conversation_id, messages.failure_code FROM messages
                JOIN conversations ON conversations.id = messages.conversation_id
                WHERE messages.id = ? AND conversations.user_id = ? AND messages.role = 'user'""",
             (message_id, device["user_id"]),
@@ -139,6 +143,8 @@ def retry(message_id: int, request: Request, device: Device) -> dict:
             raise HTTPException(404, "消息不存在")
         if row["status"] == "completed":
             raise HTTPException(409, "消息已有回复")
+        if row["failure_code"] == CONTEXT_TOO_LONG:
+            raise HTTPException(409, SHORTEN_INPUT)
         if row["status"] == "failed":
             conn.execute("UPDATE jobs SET status = 'pending', lease_expires_at = NULL WHERE message_id = ?",
                          (message_id,))

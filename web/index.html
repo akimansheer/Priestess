@@ -52,6 +52,23 @@
           <ul id="channel-bindings" aria-labelledby="channels-title"></ul>
           <h3 id="unknown-deliveries-title">待确认投递</h3>
           <ul id="unknown-deliveries" aria-labelledby="unknown-deliveries-title"></ul>
+          <section aria-labelledby="memory-title">
+            <h2 id="memory-title">偏好与记忆</h2>
+            <form id="memory-form">
+              <label>类型
+                <select name="kind">
+                  <option value="nickname">称呼</option>
+                  <option value="distance">对话距离</option>
+                  <option value="agreement">约定</option>
+                  <option value="memory">记忆</option>
+                </select>
+              </label>
+              <label>内容 <textarea name="body" required maxlength="24"></textarea></label>
+              <button type="submit">保存</button>
+            </form>
+            <button id="refresh-memories" type="button">刷新偏好与记忆</button>
+            <ul id="memories"></ul>
+          </section>
         </section>
         <p id="feedback" role="status"></p>
       </section>

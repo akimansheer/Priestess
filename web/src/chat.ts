@@ -12,6 +12,7 @@ interface HistoryEntry {
   status: string
   role: 'user' | 'assistant'
   reply_to_message_id: number | null
+  failure_code: string | null
 }
 
 type ApiRequest = <T>(path: string, options?: RequestInit) => Promise<T>
@@ -106,7 +107,11 @@ export async function openChat(
       }
       label.textContent = message.role === 'assistant' ? 'Priestess' : `你 · ${state[message.status] ?? message.status}`
       row.append(text, label)
-      if (message.status === 'failed') {
+      if (message.failure_code === 'context_too_long') {
+        const hint = document.createElement('p')
+        hint.textContent = '这条消息超出上下文预算，请缩短后重新发送。'
+        row.append(hint)
+      } else if (message.status === 'failed') {
         const retry = document.createElement('button')
         retry.type = 'button'
         retry.textContent = '重试回复'

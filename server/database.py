@@ -155,6 +155,41 @@ MIGRATIONS = (
         "ALTER TABLE deliveries ADD COLUMN next_attempt_at INTEGER NOT NULL DEFAULT 0",
         "CREATE INDEX delivery_queue ON deliveries(status, next_attempt_at, id)",
     ),
+    (
+        """CREATE TABLE memories (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            kind TEXT NOT NULL CHECK (kind IN ('nickname', 'distance', 'agreement', 'memory')),
+            body TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'superseded', 'deleted')),
+            source_message_id INTEGER REFERENCES messages(id),
+            captured INTEGER NOT NULL DEFAULT 0 CHECK (captured IN (0, 1)),
+            replaces_id INTEGER UNIQUE REFERENCES memories(id),
+            revision INTEGER NOT NULL DEFAULT 1,
+            updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )""",
+        """CREATE UNIQUE INDEX active_preference ON memories(user_id, kind)
+           WHERE status = 'active' AND kind IN ('nickname', 'distance')""",
+        "CREATE INDEX memory_lookup ON memories(user_id, status, kind, id)",
+        "CREATE INDEX captured_memory_source ON memories(source_message_id) WHERE captured = 1",
+    ),
+    ("ALTER TABLE messages ADD COLUMN failure_code TEXT",),
+    (
+        "ALTER TABLE users ADD COLUMN memory_revision INTEGER NOT NULL DEFAULT 0",
+        """CREATE INDEX withdrawn_memory_source ON memories(source_message_id)
+           WHERE status IN ('superseded', 'deleted')""",
+        """CREATE TABLE conversation_summaries (
+            conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id),
+            cursor INTEGER NOT NULL,
+            memory_revision INTEGER NOT NULL,
+            excerpt TEXT NOT NULL
+        )""",
+        """CREATE TABLE summary_sources (
+            conversation_id INTEGER NOT NULL REFERENCES conversation_summaries(conversation_id) ON DELETE CASCADE,
+            message_id INTEGER NOT NULL REFERENCES messages(id),
+            PRIMARY KEY (conversation_id, message_id)
+        )""",
+    ),
 )
 
 

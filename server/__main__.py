@@ -10,7 +10,7 @@ from pathlib import Path
 import uvicorn
 
 from .app import create_app
-from .deepseek import DEFAULT_PERSONA_VERSION, DeepSeek
+from .deepseek import DEFAULT_CONTEXT_WINDOW, DEFAULT_PERSONA_VERSION, DeepSeek
 from .maintenance import DatabaseInUse, database_lock, maintenance_path, promote_device
 from .qq import QQSettings
 from .webhook import WebhookSettings, is_loopback
@@ -125,9 +125,11 @@ def main() -> None:
                 recent_turns=model.get("recent_turns", 8),
                 max_tokens=model.get("max_tokens", 512),
                 persona_version=model.get("persona_version", DEFAULT_PERSONA_VERSION),
+                context_window_tokens=model.get("context_window_tokens", DEFAULT_CONTEXT_WINDOW),
             )
         except (TypeError, ValueError) as exc:
             parser.error(str(exc))
+        # Both provider attempts share generate.timeout. Keep time for the database commit.
         app = create_app(database, generate, lease_seconds=generate.timeout + 30, **app_options)
     elif provider == "fixed":
         app = create_app(database, **app_options)

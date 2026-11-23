@@ -15,6 +15,7 @@ from .devices import device_router
 from .event_store import prune
 from .events import EventDispatcher, router as events_router
 from .maintenance import try_daily_backup
+from .memories import router as memories_router
 from .messages import router as messages_router
 from .observability import RequestLogMiddleware
 from .qq import QQAdapter, QQSettings
@@ -106,6 +107,7 @@ def create_app(
     app.add_middleware(RequestLogMiddleware)
     app.include_router(router)
     app.include_router(messages_router)
+    app.include_router(memories_router)
     app.include_router(events_router)
     app.include_router(actions_router)
     app.include_router(channels_router)

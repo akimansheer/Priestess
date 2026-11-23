@@ -13,6 +13,8 @@ from .database import connect
 LEASE_SECONDS = 10
 POLL_SECONDS = 0.5
 FIXED_REPLY = "我收到你的消息了。"
+CONTEXT_TOO_LONG = "context_too_long"
+SHORTEN_INPUT = "这条消息超出上下文预算，请缩短后重新发送。"
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -22,6 +24,12 @@ class ReplyInput:
     conversation_id: int
     message_id: int
     text: str
+    job_id: int | None = None
+
+
+class ContextTooLong(ValueError):
+    def __init__(self) -> None:
+        super().__init__(SHORTEN_INPUT)
 
 
 def fixed_reply(_: ReplyInput) -> str:
@@ -78,7 +86,7 @@ def claim(
 
 def finish(
     database: Path, job: sqlite3.Row, reply: str | None, on_event: Callable[[], None] | None = None,
-    *, model_ms: float | None = None,
+    *, model_ms: float | None = None, failure_code: str | None = None,
 ) -> None:
     status = "failed" if reply is None else "completed"
     with connect(database, write=True, on_commit=on_event) as conn:
@@ -95,10 +103,17 @@ def finish(
                WHERE id = ?""",
             (status, job["id"]),
         )
-        conn.execute("UPDATE messages SET status = ? WHERE id = ?", (status, job["message_id"]))
+        conn.execute("UPDATE messages SET status = ?, failure_code = ? WHERE id = ?",
+                     (status, failure_code, job["message_id"]))
         if reply is None:
-            record_event(conn, job, "reply.failed", {"message_id": job["message_id"]})
-        else:
+            payload = {"message_id": job["message_id"]}
+            if failure_code:
+                payload["failure_code"] = failure_code
+            record_event(conn, job, "reply.failed", payload)
+        delivery_text = reply
+        if failure_code == CONTEXT_TOO_LONG and job["source"] == "qq":
+            delivery_text = SHORTEN_INPUT
+        if delivery_text is not None:
             reply_id = conn.execute(
                 """INSERT INTO messages
                    (conversation_id, device_id, sequence, client_message_id, body, status, role,
@@ -107,9 +122,10 @@ def finish(
                    FROM messages WHERE conversation_id = ?
                    RETURNING id""",
                 (job["conversation_id"], job["device_id"], uuid.uuid4().hex,
-                 reply, job["message_id"], job["source"], job["conversation_id"]),
+                 delivery_text, job["message_id"], job["source"], job["conversation_id"]),
             ).fetchone()["id"]
-            record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
+            if reply is not None:
+                record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
             conn.execute(
                 """INSERT INTO deliveries(channel_event_id, message_id)
                    SELECT id, ? FROM channel_events WHERE message_id = ?""",
@@ -130,11 +146,16 @@ def process_next(
     if job is None:
         return False
     started = perf_counter()
+    failure_code = None
     try:
-        reply = generate(ReplyInput(database, job["conversation_id"], job["message_id"], job["body"]))
+        reply = generate(ReplyInput(database, job["conversation_id"], job["message_id"], job["body"], job["id"]))
+    except ContextTooLong:
+        reply = None
+        failure_code = CONTEXT_TOO_LONG
     except Exception:
         reply = None
-    finish(database, job, reply, on_event, model_ms=round((perf_counter() - started) * 1000, 1))
+    finish(database, job, reply, on_event, model_ms=round((perf_counter() - started) * 1000, 1),
+           failure_code=failure_code)
     return True
 
 
