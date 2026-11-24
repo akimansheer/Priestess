@@ -8,3 +8,6 @@ __pycache__/
 /napcat/
 /pip-unpack-*/
 /pytest-of-*/
+/android/.gradle/
+/android/local.properties
+/android/**/build/
