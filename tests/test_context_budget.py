@@ -13,6 +13,7 @@ from server.database import connect, migrate
 from server.deepseek import DeepSeek, message_size
 from server.memories import memory_context, save_memory
 from server.replies import ReplyInput, SHORTEN_INPUT
+from server.role_state import dialogue_state
 from test_channels import event, issue
 
 
@@ -76,14 +77,17 @@ def test_cropping_removes_summary_then_memories_then_complete_old_turns(tmp_path
     assert len(ample) == 18  # system, eight complete pairs, current input
     assert "old-question-0" in ample[0]["content"]
     assert "博士遇到打雷高" in ample[0]["content"] and "打雷低" in ample[0]["content"]
-    limited = DeepSeek("test", context_chars=12000).messages(turn)
+    # Keep the same space for optional context after accounting for the mandatory clock/mood.
+    with connect(turn.database) as conn:
+        limit = 12000 + len(dialogue_state(conn, turn.conversation_id))
+    limited = DeepSeek("test", context_chars=limit).messages(turn)
     assert "较早对话摘要" not in limited[0]["content"]
     assert "博士遇到打雷高" in limited[0]["content"]
     assert "打雷低" not in limited[0]["content"]
     assert len(limited) == len(ample)
 
     tighter = seed_history(tmp_path / "tighter.db", 280, question)
-    trimmed = DeepSeek("test", context_chars=12000).messages(tighter)
+    trimmed = DeepSeek("test", context_chars=limit).messages(tighter)
     assert "相关记忆" not in trimmed[0]["content"]
     assert "较早对话摘要" not in trimmed[0]["content"]
     assert '"nickname": "星禾"' in trimmed[0]["content"]
@@ -92,8 +96,8 @@ def test_cropping_removes_summary_then_memories_then_complete_old_turns(tmp_path
     for q, a in zip(trimmed[1:-1:2], trimmed[2:-1:2], strict=True):
         assert q["content"].split("-")[2] == a["content"].split("-")[2]
     assert "old-question-9" in trimmed[-3]["content"]
-    for items, limit in ((ample, 16000), (limited, 12000), (trimmed, 12000)):
-        assert message_size(items)[0] <= limit
+    for items, ceiling in ((ample, 16000), (limited, limit), (trimmed, limit)):
+        assert message_size(items)[0] <= ceiling
         assert items[-1]["content"] == question
 
 

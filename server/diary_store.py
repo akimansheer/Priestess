@@ -30,6 +30,7 @@ class DiaryBatch:
 class DiaryResult:
     diary: str
     growth: str = ""
+    evidence: tuple[tuple[int, str], ...] = ()
 
 
 def enqueue_diary(conn: sqlite3.Connection, user_id: int, timezone: str, moment: datetime, *,
@@ -82,7 +83,7 @@ def claim_diary(conn: sqlite3.Connection) -> DiaryBatch | None:
         (attempt, DIARY_LEASE_SECONDS, job["id"]),
     )
     sources = tuple(
-        (row["id"], row["sequence"], "".join(c for c in " ".join(row["body"].split()) if c.isprintable())[:SOURCE_LIMIT])
+        (row["id"], row["sequence"], row["body"][:SOURCE_LIMIT])
         for row in rows[:CHUNK_ROWS]
     )
     return DiaryBatch(job["id"], attempt, job["memory_revision"], job["local_date"],
@@ -130,6 +131,13 @@ def finish_diary(conn: sqlite3.Connection, batch: DiaryBatch, result: DiaryResul
         growth = clean_text(result.growth, GROWTH_LIMIT) if result else ""
         if growth:
             conn.execute("INSERT INTO diary_growth(job_id, body) VALUES (?, ?)", (batch.job_id, growth))
+            originals = {mid: text for mid, _, text in batch.sources}
+            for mid, quote in result.evidence[:3]:
+                if mid in originals and quote.strip() and len(quote) <= 160:
+                    start = originals[mid].find(quote)
+                    if start >= 0:
+                        conn.execute("INSERT OR IGNORE INTO growth_evidence VALUES (?, ?, ?, ?)",
+                                     (batch.job_id, mid, start, len(quote)))
     return True
 
 
@@ -141,6 +149,12 @@ def withdraw_diary_sources(conn: sqlite3.Connection, message_id: int | None) -> 
     if message_id is None:
         return
     for (job_id,) in conn.execute("SELECT job_id FROM diary_sources WHERE message_id=?", (message_id,)).fetchall():
+        withdrawn = conn.execute(
+            """UPDATE growth_versions SET status='withdrawn', job_id=NULL, generation=NULL, body=NULL
+               WHERE job_id=? RETURNING user_id, version""", (job_id,),
+        ).fetchone()
+        if withdrawn:
+            restore_previous(conn, withdrawn["user_id"], withdrawn["version"])
         conn.execute(
             """WITH RECURSIVE lineage(id) AS (
                    SELECT memory_id FROM diary_growth WHERE job_id=? AND memory_id IS NOT NULL
@@ -156,13 +170,40 @@ def withdraw_diary_sources(conn: sqlite3.Connection, message_id: int | None) -> 
         )
 
 
-def active_growth(conn: sqlite3.Connection, conversation_id: int) -> str:
-    row = conn.execute(
-        """SELECT g.body FROM diary_growth g JOIN background_jobs j ON j.id=g.job_id
-           JOIN conversations c ON c.user_id=j.user_id
-           WHERE c.id=? AND g.status='persona' ORDER BY j.local_date DESC LIMIT 1""",
-        (conversation_id,),
+def current_style(conn: sqlite3.Connection, user_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        """SELECT v.* FROM growth_heads h JOIN growth_versions v USING(user_id,version)
+           WHERE h.user_id=? AND v.status='enabled'""", (user_id,),
     ).fetchone()
+
+
+def enable_style(conn: sqlite3.Connection, user_id: int, job_id: int) -> None:
+    version = conn.execute(
+        """INSERT INTO growth_versions(user_id, version, previous, job_id, generation, body, status)
+           SELECT j.user_id, (SELECT coalesce(max(version),0)+1 FROM growth_versions WHERE user_id=j.user_id),
+                  h.version, j.id, j.attempt, g.body, 'enabled'
+           FROM background_jobs j JOIN diary_growth g ON g.job_id=j.id LEFT JOIN growth_heads h USING(user_id)
+           WHERE j.id=? AND j.user_id=? RETURNING version""", (job_id, user_id),
+    ).fetchone()[0]
+    conn.execute("""INSERT INTO growth_heads(user_id,version) VALUES (?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET version=excluded.version""", (user_id, version))
+
+
+def restore_previous(conn: sqlite3.Connection, user_id: int, removed: int) -> None:
+    # Only a removed head moves the pointer. A withdrawn ancestor keeps its link for later traversal.
+    conn.execute(
+        """WITH RECURSIVE chain(version, previous, status) AS (
+               SELECT version, previous, status FROM growth_versions WHERE user_id=? AND version=?
+               UNION ALL SELECT v.version, v.previous, v.status FROM growth_versions v
+               JOIN chain ON v.version=chain.previous WHERE v.user_id=? AND chain.status<>'enabled'
+           ) UPDATE growth_heads SET version=(SELECT version FROM chain WHERE status='enabled')
+           WHERE user_id=? AND version=?""", (user_id, removed, user_id, user_id, removed),
+    )
+
+
+def active_growth(conn: sqlite3.Connection, conversation_id: int) -> str:
+    user = conn.execute("SELECT user_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+    row = current_style(conn, user[0]) if user else None
     return row["body"] if row else ""
 
 

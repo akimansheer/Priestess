@@ -267,6 +267,56 @@ MIGRATIONS = (
         )""",
         "CREATE INDEX proactive_published ON proactive_runs(user_id, published_at) WHERE status='published'",
     ),
+    (
+        "ALTER TABLE users ADD COLUMN growth_revision INTEGER NOT NULL DEFAULT 0",
+        """CREATE TABLE growth_evidence (
+            job_id INTEGER NOT NULL REFERENCES diary_growth(job_id) ON DELETE CASCADE,
+            message_id INTEGER NOT NULL,
+            start INTEGER NOT NULL CHECK(start >= 0),
+            length INTEGER NOT NULL CHECK(length BETWEEN 1 AND 160),
+            PRIMARY KEY(job_id, message_id, start, length),
+            FOREIGN KEY(job_id, message_id) REFERENCES diary_sources(job_id, message_id) ON DELETE CASCADE
+        )""",
+        """CREATE TRIGGER growth_style_changed AFTER UPDATE OF status ON diary_growth
+           WHEN OLD.status <> NEW.status AND (OLD.status='persona' OR NEW.status='persona')
+           BEGIN UPDATE users SET growth_revision=growth_revision+1
+           WHERE id=(SELECT user_id FROM background_jobs WHERE id=NEW.job_id); END""",
+        """CREATE TRIGGER growth_style_removed AFTER DELETE ON diary_growth WHEN OLD.status='persona'
+           BEGIN UPDATE users SET growth_revision=growth_revision+1
+           WHERE id=(SELECT user_id FROM background_jobs WHERE id=OLD.job_id); END""",
+    ),
+    (
+        """CREATE TABLE growth_versions (
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            version INTEGER NOT NULL CHECK(version > 0),
+            previous INTEGER CHECK(previous < version),
+            job_id INTEGER UNIQUE REFERENCES background_jobs(id),
+            generation INTEGER,
+            body TEXT,
+            status TEXT NOT NULL CHECK(status IN ('enabled','rolled_back','withdrawn')),
+            date_ordered INTEGER NOT NULL DEFAULT 0 CHECK(date_ordered IN (0,1)),
+            PRIMARY KEY(user_id, version),
+            FOREIGN KEY(user_id, previous) REFERENCES growth_versions(user_id, version),
+            CHECK ((status='withdrawn' AND job_id IS NULL AND generation IS NULL AND body IS NULL)
+                OR (status<>'withdrawn' AND job_id IS NOT NULL AND generation IS NOT NULL AND body IS NOT NULL))
+        )""",
+        """CREATE TABLE growth_heads (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id),
+            version INTEGER,
+            FOREIGN KEY(user_id,version) REFERENCES growth_versions(user_id,version)
+        )""",
+        """WITH legacy AS (
+               SELECT j.user_id, j.id, j.attempt, g.body,
+                      row_number() OVER (PARTITION BY j.user_id ORDER BY j.local_date) AS seq
+               FROM diary_growth g JOIN background_jobs j ON j.id=g.job_id WHERE g.status='persona'
+           ) INSERT INTO growth_versions(user_id, version, previous, job_id, generation, body, status, date_ordered)
+           SELECT user_id, seq, nullif(seq-1,0), id, attempt, body, 'enabled', 1 FROM legacy""",
+        "INSERT INTO growth_heads SELECT user_id, max(version) FROM growth_versions GROUP BY user_id",
+    ),
+    (
+        "ALTER TABLE role_state ADD COLUMN mood_until INTEGER",
+        "UPDATE role_state SET mood_until=unixepoch()+7200 WHERE mood<>'calm'",
+    ),
 )
 
 

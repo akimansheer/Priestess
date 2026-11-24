@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, StringConstraints, field_validator, model_validator
 
 DEFAULT_MOOD = "calm"
+MOOD_SECONDS = 2 * 60 * 60
+MOOD_TONE = {"calm": "平静", "happy": "愉快", "quiet": "安静", "tired": "疲倦"}
 DEFAULT_REST = (23 * 60, 7 * 60)
 Mood = Literal["calm", "happy", "quiet", "tired"]
 ClockText = Annotated[str, StringConstraints(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
@@ -56,17 +58,21 @@ def in_rest_hours(now: int, start: int | None, end: int | None) -> bool:
     return start <= now or now < end
 
 
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 def read_role_state(conn: sqlite3.Connection, user_id: int, *, moment: datetime | None = None) -> dict:
     row = conn.execute(
-        """SELECT u.timezone, r.mood, r.rest_start, r.rest_end, r.revision
+        """SELECT u.timezone, r.mood, r.mood_until, r.rest_start, r.rest_end, r.revision
            FROM users u LEFT JOIN role_state r ON r.user_id = u.id WHERE u.id = ?""",
         (user_id,),
     ).fetchone()
     start, end = (row["rest_start"], row["rest_end"]) if row["revision"] is not None else DEFAULT_REST
-    observed = moment if moment is not None else datetime.now(UTC)
+    observed = moment if moment is not None else utc_now()
     local = local_datetime(row["timezone"], observed)
     return {
-        "mood": row["mood"] or DEFAULT_MOOD,
+        "mood": row["mood"] if row["mood_until"] and observed.timestamp() < row["mood_until"] else DEFAULT_MOOD,
         "timezone": row["timezone"],
         "rest_start": clock_text(start),
         "rest_end": clock_text(end),
@@ -78,13 +84,23 @@ def read_role_state(conn: sqlite3.Connection, user_id: int, *, moment: datetime 
     }
 
 
-def save_role_state(conn: sqlite3.Connection, user_id: int, settings: RoleSettings) -> None:
+def dialogue_state(conn: sqlite3.Connection, conversation_id: int, *, moment: datetime | None = None) -> str:
+    user = conn.execute("SELECT user_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+    if user is None:
+        return ""
+    state = read_role_state(conn, user[0], moment=moment)
+    return (f"\n\n当地时间 {state['local_date']} {state['local_time']}（{state['timezone']}），"
+            f"{'休息中' if state['resting'] else '活动中'}。语气{MOOD_TONE[state['mood']]}，照常完整回答。")
+
+
+def save_role_state(conn: sqlite3.Connection, user_id: int, settings: RoleSettings, *, moment: datetime | None = None) -> None:
     start = minute_value(settings.rest_start) if settings.rest_start is not None else None
     end = minute_value(settings.rest_end) if settings.rest_end is not None else None
+    until = int((moment or utc_now()).timestamp()) + MOOD_SECONDS if settings.mood != DEFAULT_MOOD else None
     conn.execute(
-        """INSERT INTO role_state(user_id, mood, rest_start, rest_end, revision) VALUES (?, ?, ?, ?, 1)
+        """INSERT INTO role_state(user_id, mood, rest_start, rest_end, revision, mood_until) VALUES (?, ?, ?, ?, 1, ?)
            ON CONFLICT(user_id) DO UPDATE SET mood = excluded.mood, rest_start = excluded.rest_start,
-               rest_end = excluded.rest_end, revision = role_state.revision + 1""",
-        (user_id, settings.mood, start, end),
+               rest_end = excluded.rest_end, revision = role_state.revision + 1, mood_until=excluded.mood_until""",
+        (user_id, settings.mood, start, end, until),
     )
     conn.execute("UPDATE users SET timezone = ? WHERE id = ?", (settings.timezone, user_id))

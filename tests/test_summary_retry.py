@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from time import monotonic, sleep
@@ -9,7 +10,7 @@ from urllib.error import HTTPError
 import pytest
 
 from conftest import conversation, message
-from server import deepseek
+from server import deepseek, role_state
 from server.channels import accept_event
 from server.database import connect
 from server.deepseek import DeepSeek
@@ -62,9 +63,18 @@ def test_summary_failure_leaves_web_and_bound_qq_chat_working(harness, monkeypat
         raise RuntimeError("summary rebuild failed")
 
     monkeypatch.setattr(deepseek, "refresh_summary", broken)
-    monkeypatch.setattr(deepseek, "urlopen", lambda *args, **kwargs: success())
+    captured = []
+    def capture(request, **kwargs):
+        captured.append(json.loads(request.data)["messages"][0]["content"])
+        return success()
+    monkeypatch.setattr(deepseek, "urlopen", capture)
+    monkeypatch.setattr(role_state, "utc_now", lambda: datetime(2026, 11, 23, 16, 1, tzinfo=UTC))
     with harness(DeepSeek("test")) as (_, admin, database):
         chat = conversation(admin)
+        assert admin.put("/api/role-state", json=dict(mood="tired", timezone="Asia/Shanghai",
+                                                       rest_start="23:00", rest_end="07:00")).is_success
+        state = admin.get(f"/api/conversations/{chat}/history").json()["role_state"]
+        assert (state["local_time"], state["mood"], state["resting"]) == ("00:01", "tired", True)
         with connect(database, write=True) as conn:
             for i in range(1, 11):
                 conn.execute(
@@ -84,6 +94,8 @@ def test_summary_failure_leaves_web_and_bound_qq_chat_working(harness, monkeypat
                 break
             sleep(.05)
         assert replies == [("web", "OK"), ("qq", "OK")]
+        assert len(captured) == 2
+        assert all("2026-11-24 00:01（Asia/Shanghai），休息中。语气疲倦" in text for text in captured)
 
 
 @pytest.mark.parametrize(("mode", "calls", "status"), [
@@ -117,6 +129,8 @@ def test_provider_retry_shares_job_and_remaining_deadline(tmp_path, monkeypatch,
         assert len(second) == 2 and len(second) < len(first)
         assert second[-1] == first[-1] == {"role": "user", "content": turn.text}
         assert '"nickname": "星禾"' in second[0]["content"]
+        assert all("当地时间" in request[0]["content"] and "语气平静" in request[0]["content"]
+                   for request in (first, second))
         assert requests[1][1] == 3
     assert f"model_request job_id={job_id} message_id={turn.message_id} attempt={calls}" in caplog.text
     with connect(turn.database) as conn:

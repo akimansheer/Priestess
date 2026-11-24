@@ -5,12 +5,12 @@ from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 
-from conftest import add_other_user, conversation, message
+from conftest import add_other_user, conversation, message, pair
 from server.app import create_app
 from server.database import connect
 from server.deepseek import DIARY_HEADER, MEMORY_HEADER, TOKEN_MARGIN, DeepSeek, message_size
 from server.diaries import diary_context, process_diary
-from server.diary_store import DiaryResult, claim_diary, enqueue_diary, finish_diary
+from server.diary_store import DiaryResult, claim_diary, enqueue_diary, finish_diary, withdraw_diary_sources
 from server.memories import memory_context
 from server.replies import ReplyInput
 from server.role_state import local_datetime
@@ -152,7 +152,8 @@ def test_withdrawal_and_growth_approval_rollback(session):
         assert not conn.execute("SELECT 1 FROM diary_entries").fetchone()
         active = claim_diary(conn)
         assert [source[0] for source in active.sources] == sources[1:]
-        assert finish_diary(conn, active, DiaryResult("主题：打雷时关窗", "用简洁风格解释问题"))
+        assert finish_diary(conn, active, DiaryResult("主题：打雷时关窗", "用简洁风格解释问题",
+                                                    ((sources[1], "来源-2"),)))
     turn = ReplyInput(database, chat, 0, "下一轮")
     model = DeepSeek("test")
     assert "简洁风格" not in model.messages(turn)[0]["content"]
@@ -160,7 +161,10 @@ def test_withdrawal_and_growth_approval_rollback(session):
     _, other = add_other_user(database)
     assert admin.get("/api/diaries", headers={"Cookie": other}).json() == []
     assert admin.post(path, headers={"Cookie": other}, json={"action": "persona"}).status_code == 404
-    assert admin.post(path, json={"action": "persona"}).json()["status"] == "persona"
+    preview = admin.get(path).json()
+    assert preview["evidence"] == [{"message_id": sources[1], "start": 0, "quote": "来源-2"}]
+    assert admin.post(path, json={"action": "persona", "preview": preview["preview"],
+                                 "evidence": preview["evidence"]}).json()["status"] == "persona"
     assert "简洁风格" in model.messages(turn)[0]["content"]
     assert admin.post(path, json={"action": "rollback"}).json()["status"] == "rolled_back"
     assert "简洁风格" not in model.messages(turn)[0]["content"]
@@ -181,7 +185,11 @@ def test_growth_can_be_confirmed_as_memory_and_withdrawn_with_its_source(session
         batch = claim_diary(conn)
         assert finish_diary(conn, batch, DiaryResult("日记", "优先使用简洁示例"))
     path = f"/api/diaries/{job}/growth"
-    assert admin.post(path, json={"action": "memory"}).json()["status"] == "memory"
+    preview = admin.get(path).json()
+    assert preview["evidence"] == []
+    assert admin.post(path, json={"action": "memory", "preview": preview["preview"],
+                                 "evidence": [{"message_id": sources[0], "start": 0, "quote": "来源-1"}]}
+                      ).json()["status"] == "memory"
     assert admin.post(path, json={"action": "memory"}).status_code == 409
     [promoted] = admin.get("/api/memories").json()
     assert promoted["body"] == "优先使用简洁示例" and promoted["status"] == "active"
@@ -229,3 +237,89 @@ def test_topic_recall_and_diary_trim_first(tmp_path):
         expected = [{"role": "system", "content": content}, *history]
         window = message_size(expected)[1] + model.max_tokens + TOKEN_MARGIN
         assert DeepSeek("test", context_window_tokens=window).messages(turn) == expected
+
+
+def test_evidence_boundaries_permissions_and_model_citations(session, monkeypatch):
+    _, admin, database = session
+    job, ids = add_sources(database, conversation(admin), 3)
+    path = f"/api/diaries/{job}/growth"
+    long = "🌙" * 160
+    original = "甲\r\n" + long + "乙"
+    with connect(database, write=True) as conn:
+        conn.execute("UPDATE messages SET body=? WHERE id=?", (original, ids[0]))
+        batch = claim_diary(conn)
+        def complete(self, messages, *args, **kwargs):
+            assert json.loads(messages[1]["content"])["新对话"][0] == {"message_id": ids[0], "text": original}
+            return json.dumps({"diary": "日记", "growth": "简短一些", "evidence": [
+                {"message_id": ids[0], "quote": long}, {"message_id": ids[1], "quote": "编写的示例"},
+                {"message_id": ids[2] + 1, "quote": "来源-3"},
+            ]})
+        model = DeepSeek("test")
+        monkeypatch.setattr(DeepSeek, "complete", complete)
+        assert finish_diary(conn, batch, model.generate_diary(batch))
+    preview = admin.get(path).json()
+    first = {"message_id": ids[0], "start": 3, "quote": long}
+    assert preview["evidence"] == [first]
+    valid = [first, {"message_id": ids[1], "start": 0, "quote": "来源-2"},
+             {"message_id": ids[2], "start": 0, "quote": "来源-3"}]
+    payload = {"action": "persona", "preview": preview["preview"], "evidence": valid}
+    _, peer = pair(admin)
+    paired = admin.get(path, headers={"Cookie": peer}).json()
+    assert paired["evidence"] == [first] and paired["sources"] == []
+    assert admin.post(path, headers={"Cookie": peer}, json=payload).status_code == 403
+    _, other = add_other_user(database)
+    assert admin.get(path, headers={"Cookie": other}).status_code == 404
+    assert admin.post(path, headers={"Cookie": other}, json=payload).status_code == 404
+    other_chat = admin.post("/api/conversations/default", headers={"Cookie": other}).json()["conversation_id"]
+    _, foreign_ids = add_sources(database, other_chat, 1)
+    foreign_ref = {"message_id": foreign_ids[0], "start": 0, "quote": "来源-1"}
+    assert admin.post(path, json=dict(payload, evidence=[foreign_ref])).status_code == 422
+    assert admin.post(path, json={"action": "persona"}).status_code == 409
+    for invalid in ([], valid + [first], [dict(first, quote=long+"乙")], [dict(first, quote="…")],
+                    [dict(first, quote=long[:32]+"来源-2")], [dict(first, message_id=ids[-1]+1)],
+                    [dict(first, start=0, quote="甲\n")], [dict(first, start=9999)]):
+        assert admin.post(path, json=dict(payload, evidence=invalid)).status_code == 422
+    assert admin.get(path).json() == preview
+    assert admin.post(path, json=payload).status_code == 200
+    assert admin.get(path).json()["evidence"] == valid
+
+
+def test_preview_rejects_style_change_and_same_job_regeneration(session):
+    _, admin, database = session
+    chat = conversation(admin)
+    job, ids = add_sources(database, chat, 2)
+    path = f"/api/diaries/{job}/growth"
+    result = DiaryResult("日记", "保持简短", ((ids[1], "来源-2"),))
+    with connect(database, write=True) as conn:
+        assert finish_diary(conn, claim_diary(conn), result)
+        user = conn.execute("SELECT user_id FROM conversations WHERE id=?", (chat,)).fetchone()[0]
+        another = conn.execute(
+            "INSERT INTO background_jobs(user_id, local_date, start_at, end_at, status) VALUES (?, '2020-01-01', 0, 1, 'completed')",
+            (user,),
+        ).lastrowid
+        conn.execute("INSERT INTO diary_growth(job_id,body) VALUES (?, '另一风格')", (another,))
+        conn.execute("INSERT INTO diary_sources VALUES (?, ?)", (another, ids[1]))
+    def submission(endpoint, action):
+        preview = admin.get(endpoint).json()
+        return {"action": action, "preview": preview["preview"],
+                "evidence": [{"message_id": ids[1], "start": 0, "quote": "来源-2"}]}
+    stale = submission(path, "memory")
+    second = f"/api/diaries/{another}/growth"
+    assert admin.post(second, json=submission(second, "persona")).status_code == 200
+    assert admin.post(second, json={"action": "rollback"}).status_code == 200
+    assert admin.post(path, json=stale).status_code == 409
+    stale = submission(path, "memory")
+    linked = admin.post("/api/memories", json={"kind": "memory", "body": "来源", "source_message_id": ids[0]}).json()
+    assert admin.delete(f"/api/memories/{linked['id']}").status_code == 204
+    assert admin.post(path, json=stale).status_code == 404
+    with connect(database, write=True) as conn:
+        assert finish_diary(conn, claim_diary(conn), result)
+    assert admin.get(path).json()["candidate"] == result.growth
+    assert admin.post(path, json=stale).status_code == 409
+    # Repeat with identical eligible sources, quotes and text. Only the generation changes.
+    stale = submission(path, "memory")
+    with connect(database, write=True) as conn:
+        withdraw_diary_sources(conn, ids[1])
+        assert finish_diary(conn, claim_diary(conn), result)
+    assert admin.post(path, json=stale).status_code == 409
+    assert admin.get("/api/memories").json() == []

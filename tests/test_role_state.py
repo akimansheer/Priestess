@@ -1,9 +1,11 @@
 import asyncio
-from datetime import UTC, datetime
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 
 from conftest import add_other_user, conversation, pair
-from server.database import connect
-from server.role_state import read_role_state
+from server.database import MIGRATIONS, connect, migrate
+from server.role_state import RoleSettings, dialogue_state, read_role_state, save_role_state
 from test_events import frames
 
 
@@ -11,6 +13,43 @@ def settings(**changes):
     return {
         "mood": "happy", "timezone": "Asia/Shanghai", "rest_start": "23:00", "rest_end": "07:00",
     } | changes
+
+
+def test_mood_deadline_is_persisted_and_renewable_across_midnight(session):
+    _, admin, db = session
+    chat = conversation(admin)
+    start = datetime(2026, 11, 23, 15, 59, tzinfo=UTC)
+    tired = RoleSettings(**settings(mood="tired"))
+    with connect(db, write=True) as conn:
+        save_role_state(conn, 1, tired, moment=start)
+        assert "23:59" in dialogue_state(conn, chat, moment=start)
+        assert "2026-11-24 00:00" in dialogue_state(conn, chat, moment=start+timedelta(minutes=1))
+        save_role_state(conn, 1, tired, moment=start+timedelta(hours=1))
+    with connect(db) as conn:
+        for seconds, mood, tone in ((10799, "tired", "疲倦"), (10800, "calm", "平静")):
+            at = start+timedelta(seconds=seconds)
+            assert read_role_state(conn, 1, moment=at)["mood"] == mood
+            assert f"休息中。语气{tone}" in dialogue_state(conn, chat, moment=at)
+
+
+def test_migration_gives_existing_mood_one_window(tmp_path):
+    path = tmp_path / "legacy.db"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        for migration in MIGRATIONS[:17]:
+            for sql in migration:
+                conn.execute(sql)
+        conn.execute("PRAGMA user_version=17")
+        conn.execute("INSERT INTO users DEFAULT VALUES")
+        conn.execute("INSERT INTO role_state(user_id,mood,revision) VALUES(1,'quiet',3)")
+    before = int(datetime.now(UTC).timestamp())
+    migrate(path)
+    with connect(path) as conn:
+        deadline = conn.execute("SELECT mood_until FROM role_state").fetchone()[0]
+        assert before + 7200 <= deadline <= int(datetime.now(UTC).timestamp()) + 7200
+    migrate(path)
+    with connect(path) as conn:
+        assert conn.execute("SELECT mood_until FROM role_state").fetchone()[0] == deadline
+        assert read_role_state(conn, 1, moment=datetime.fromtimestamp(deadline, UTC))["mood"] == "calm"
 
 
 def test_role_state_is_user_scoped_and_replays_after_disconnect(session):

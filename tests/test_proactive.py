@@ -192,6 +192,13 @@ def test_history_respects_sequence_even_with_interleaved_replies(session):
         ("user", "另一个旧问题"), ("user", "第一个问题"), ("assistant", "【主动搭话】主动：要看星图吗？"),
         ("assistant", "第一个问题的回复"), ("user", "你刚才说了什么？"),
     ]
+    # A newer ordinary reply or a future proactive message must not replace the last published original.
+    turn = ReplyInput(database, chat, current, "请复述你刚才主动说的话")
+    model = deepseek.DeepSeek("test", recent_turns=1)
+    for minimal in (True, False):
+        prompt = model.messages(turn, minimal=minimal)[0]["content"]
+        assert '"主动：要看星图吗？"' in prompt
+        assert "未来主动搭话" not in prompt and "第一个问题的回复" not in prompt
 
 
 def test_publish_once_across_parallel_trigger_restart_and_replay(session):
