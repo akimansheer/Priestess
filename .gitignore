@@ -4,3 +4,7 @@ __pycache__/
 /data/
 /web/node_modules/
 /web/dist/
+/NapCat.Shell*.zip
+/napcat/
+/pip-unpack-*/
+/pytest-of-*/
