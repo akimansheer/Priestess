@@ -21,6 +21,7 @@ public final class MicProbeService extends Service {
     static final String STOP = "local.priestess.micprobe.STOP";
     private static final String TAG = "PriestessMicProbe";
     private static final String CHANNEL = "mic_probe";
+    private static final long REPORT_INTERVAL_MS = 30_000;
     static volatile boolean running;
     static volatile String status = "监听已停止";
     private Thread reader;
@@ -122,8 +123,14 @@ public final class MicProbeService extends Service {
             short[] buffer = new short[1024];
             long frames = 0;
             long signalFrames = 0;
-            long lastUpdate = SystemClock.elapsedRealtime();
-            long lastData = lastUpdate;
+            long startedAt = SystemClock.elapsedRealtime();
+            long lastUpdate = startedAt;
+            long lastData = startedAt;
+            long lastReport = startedAt;
+            long lastReportedFrames = 0;
+            int recentPeak = 0;
+            int reportPeak = 0;
+            Log.i(TAG, "采样开始 · " + details.trim() + " · elapsedRealtime=" + startedAt);
             while (!stopping) {
                 int count = recorder.read(buffer, 0, buffer.length, AudioRecord.READ_NON_BLOCKING);
                 long now = SystemClock.elapsedRealtime();
@@ -136,13 +143,31 @@ public final class MicProbeService extends Service {
                 }
                 lastData = now;
                 frames += count;
-                for (int i = 0; i < count; i++) if (buffer[i] != 0) signalFrames++;
+                for (int i = 0; i < count; i++) {
+                    int level = Math.abs((int) buffer[i]);
+                    if (level != 0) signalFrames++;
+                    recentPeak = Math.max(recentPeak, level);
+                }
+                reportPeak = Math.max(reportPeak, recentPeak);
                 if (now - lastUpdate >= 1_000) {
-                    status = details + counts(frames, signalFrames) + "\n" + attempts;
+                    status = details + counts(frames, signalFrames)
+                            + "\n已采样 " + (now - startedAt) / 1000 + " 秒 · 最近峰值 " + recentPeak
+                            + "\n" + attempts;
+                    recentPeak = 0;
                     lastUpdate = now;
                 }
+                if (now - lastReport >= REPORT_INTERVAL_MS) {
+                    Log.i(TAG, "持续采样 · 已过 " + (now - startedAt) / 1000 + " 秒"
+                            + " · 本段时长 " + (now - lastReport) + " ms"
+                            + " · 本段帧数 " + (frames - lastReportedFrames)
+                            + " · 峰值 " + reportPeak + " · " + counts(frames, signalFrames));
+                    lastReport = now;
+                    lastReportedFrames = frames;
+                    reportPeak = 0;
+                }
             }
-            return details + counts(frames, signalFrames) + "\n";
+            return details + counts(frames, signalFrames) + "\n采样历时 "
+                    + (lastData - startedAt) / 1000 + " 秒\n";
         } finally {
             recorder.release();
         }
