@@ -1,0 +1,200 @@
+package local.priestess.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+    private val model: ChatViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val state by model.state.collectAsStateWithLifecycle()
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(lifecycle) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.refresh() }
+            }
+            val awaitingReply = state.snapshot?.messages?.any {
+                it.role == "user" && it.status in listOf("pending", "running")
+            } == true
+            LaunchedEffect(awaitingReply, state.error, lifecycle) {
+                if (awaitingReply && state.error == null) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        while (true) {
+                            delay(1_500)
+                            model.refresh()
+                        }
+                    }
+                }
+            }
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFFD1BEFF),
+                background = Color(0xFF121019),
+                surface = Color(0xFF121019),
+                surfaceContainer = Color(0xFF211B2D),
+            )) {
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+                        when {
+                            state.initializing -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            state.paired -> ChatScreen(state, model)
+                            else -> PairingScreen(state, model::pair)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairingScreen(state: ChatState, pair: (String, String, String) -> Unit) {
+    var server by rememberSaveable(state.server) { mutableStateOf(state.server) }
+    var name by rememberSaveable { mutableStateOf("Android") }
+    var code by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Priestess", style = MaterialTheme.typography.headlineLarge)
+        Text("配对设备", style = MaterialTheme.typography.titleLarge)
+        Text("在电脑网页的设备管理中生成一次性配对码。")
+        OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth().testTag("server"), label = { Text("服务地址") },
+            placeholder = { Text("http://192.168.1.4:8000") }, singleLine = true, enabled = !state.busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+        OutlinedTextField(name, { if (it.length <= 48) name = it }, Modifier.fillMaxWidth(),
+            label = { Text("设备名称") }, singleLine = true, enabled = !state.busy)
+        OutlinedTextField(code, { if (it.length <= 128) code = it }, Modifier.fillMaxWidth().testTag("pairingCode"),
+            label = { Text("配对码") }, singleLine = true, enabled = !state.busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false))
+        Notice(state.error)
+        Button(
+            onClick = { focus.clearFocus(); pair(server, name, code) },
+            enabled = !state.busy && server.isNotBlank() && name.isNotBlank() && code.isNotBlank(),
+        ) { Text(if (state.busy) "正在配对" else "配对") }
+    }
+}
+
+@Composable
+private fun ChatScreen(state: ChatState, model: ChatViewModel) {
+    val snapshot = state.snapshot
+    val listState = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val messages = snapshot?.messages.orEmpty()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("共享会话", style = MaterialTheme.typography.headlineSmall)
+            TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
+        }
+        Text(snapshot?.deviceName ?: state.server, style = MaterialTheme.typography.labelLarge)
+        if (snapshot != null) {
+            val avatar = if (snapshot.avatarVisible) "登场" else "隐藏"
+            val activity = if (snapshot.resting) "休息中" else "活动中"
+            Text("角色$avatar · $activity", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (messages.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (state.busy) CircularProgressIndicator(Modifier.size(24.dp))
+                else if (snapshot != null) Text("还没有消息", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
+                state = listState, verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(messages, key = { it.id }) { message -> MessageBubble(message) }
+            }
+        }
+        Notice(state.error)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(state.draft, model::setDraft, Modifier.weight(1f).testTag("draft"), label = { Text("输入消息") },
+                maxLines = 4, enabled = snapshot != null && !state.retrySend)
+            Button(onClick = { focus.clearFocus(); model.send() },
+                enabled = snapshot != null && !state.busy && state.draft.isNotBlank()) {
+                Text(if (state.retrySend) "重试发送" else "发送")
+            }
+        }
+        TextButton(onClick = model::unpair, enabled = !state.busy) { Text("清除本机配对") }
+    }
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage) {
+    val own = message.role == "user"
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (own) Alignment.CenterEnd else Alignment.CenterStart) {
+        Card(Modifier.widthIn(max = 460.dp), colors = CardDefaults.cardColors(
+            containerColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        )) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                if (own && message.status != "completed") {
+                    Text(if (message.status == "failed") "回复失败" else "等待回复",
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Notice(message: String?) {
+    if (message != null) Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp))
+}

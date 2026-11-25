@@ -1,4 +1,26 @@
-# M3-01.1 麦克风验证
+# Android 客户端
+
+## M3-04.1 配对与共享会话
+
+`app` 是日常使用的 Kotlin / Jetpack Compose 客户端，包名为 `local.priestess.app`。与下文的 `mic-probe` 可同时安装。
+
+在本目录使用 JDK 17、Android SDK Platform 35 构建并安装：
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:lintDebug
+adb -s <设备序列号> install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+1. 电脑用独立配置启动 Priestess，完成网页初始化，从「设备管理」生成一次性配对码。
+2. 手机打开 Priestess，填写服务根地址、设备名称和配对码。例如 `http://192.168.1.4:8000`。HTTP 适用于受信任的局域网或 USB 调试，跨网络访问应使用 HTTPS。
+3. 手机发一条文字，确认网页出现该消息和对应回复。网页再发一条，点手机的「刷新」拉取历史。App 返回前台时也会刷新，有待回复消息时会短间隔查询。
+4. 强停后重开 App，确认无需重新配对，历史仍可读取。电脑网页撤销该设备，再在手机刷新或重开，确认回到配对页。
+
+如果使用 USB 验收，可用 `adb -s <设备序列号> reverse tcp:8000 tcp:8000` 将手机的 `http://127.0.0.1:8000` 指向电脑服务。验收结束可用 `adb -s <设备序列号> reverse --remove tcp:8000` 删除该映射。
+
+配对凭据用 Android Keystore 的 AES-GCM 密钥加密，并关联到配对时使用的服务地址。「清除本机配对」会清除本机凭据。需在服务器侧撤销设备时，从电脑网页操作。
+
+## M3-01.1 麦克风验证
 
 `mic-probe` 是独立的 Android 验证 App。它显示麦克风与通知授权状态、AudioRecord 实际返回的流格式、已读取帧数和非零帧数。非零帧数用于区分有信号的读数与全零数据。App 在内存中统计读数，采样内容无文件输出或网络上传。页面显示的采样率是应用读取的流格式。
 
