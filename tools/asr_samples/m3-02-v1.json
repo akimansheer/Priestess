@@ -1,0 +1,203 @@
+{
+  "version": "m3-02-v1",
+  "wav": {
+    "sample_rate_hz": 16000,
+    "channels": 1,
+    "sample_width_bits": 16,
+    "encoding": "PCM"
+  },
+  "samples": [
+    {
+      "id": "short-01",
+      "file": "short-01.wav",
+      "duration_s": 3.145,
+      "frames": 50320,
+      "reference": "你好，今天过得怎么样？",
+      "proper_names": [],
+      "tags": [
+        "短句",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": 0
+      },
+      "sha256": "1b93bd9746971aa87ee528bdf477abe18b2e8b4d3993021835d9b0e2ef4ac2d0"
+    },
+    {
+      "id": "short-02",
+      "file": "short-02.wav",
+      "duration_s": 2.655,
+      "frames": 42480,
+      "reference": "把客厅的屏幕打开。",
+      "proper_names": [],
+      "tags": [
+        "短句",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": 0
+      },
+      "sha256": "119424d0cde025a552e55cf8022801711d12e687313cd320698f56b3d8c423f6"
+    },
+    {
+      "id": "name-01",
+      "file": "name-01.wav",
+      "duration_s": 4.365,
+      "frames": 69840,
+      "reference": "普瑞赛斯，请在书房电脑上出现。",
+      "proper_names": [
+        "普瑞赛斯"
+      ],
+      "tags": [
+        "专名",
+        "短句",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": 0
+      },
+      "sha256": "797d6feb15b6c9b5021814b74ef37a6b9a875e14a97af2a15359db675f4415f1"
+    },
+    {
+      "id": "name-02",
+      "file": "name-02.wav",
+      "duration_s": 4.895,
+      "frames": 78320,
+      "reference": "星禾和普瑞赛斯约好明天一起看星图。",
+      "proper_names": [
+        "星禾",
+        "普瑞赛斯"
+      ],
+      "tags": [
+        "专名",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": 0
+      },
+      "sha256": "b167ba3af681298300678f0faf27eea687641710405b165f45d53c45bf00e810"
+    },
+    {
+      "id": "near-01",
+      "file": "near-01.wav",
+      "duration_s": 4.28,
+      "frames": 68480,
+      "reference": "普瑞赛诗，帮我看看今天的天气。",
+      "proper_names": [],
+      "tags": [
+        "近音词",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": 0
+      },
+      "sha256": "11f2a84a8e27ecd55d65a7212d6c88c881dd05ee2a97763c94031371031bbd0c"
+    },
+    {
+      "id": "near-02",
+      "file": "near-02.wav",
+      "duration_s": 3.53,
+      "frames": 56480,
+      "reference": "普雷赛斯今天会从这里经过。",
+      "proper_names": [],
+      "tags": [
+        "近音词",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": 0
+      },
+      "sha256": "8cd70c6ccc887ee5e95ce72136a7ac637415607ee8e5ccc5893a616c75be988c"
+    },
+    {
+      "id": "long-01",
+      "file": "long-01.wav",
+      "duration_s": 13.855187,
+      "frames": 221683,
+      "reference": "我今天回到家以后，先把窗户打开通风，又去厨房倒了一杯水。等晚饭做好，我们再一起看看窗外的星星。",
+      "proper_names": [],
+      "tags": [
+        "长句",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": -1
+      },
+      "sha256": "b265dad3c95d8d15a2acb6fc17a0dd8b26862235f6667f1d780d546134746712"
+    },
+    {
+      "id": "long-02",
+      "file": "long-02.wav",
+      "duration_s": 17.315375,
+      "frames": 277046,
+      "reference": "普瑞赛斯，请先在书房电脑上出现，再告诉星禾现在是几点。如果手机没有联网，就等网络恢复以后，把刚才的消息同步到共享会话。",
+      "proper_names": [
+        "普瑞赛斯",
+        "星禾"
+      ],
+      "tags": [
+        "长句",
+        "专名",
+        "干净"
+      ],
+      "source": {
+        "kind": "synthetic_speech",
+        "voice": "Microsoft Huihui Desktop",
+        "speech_rate": -1
+      },
+      "sha256": "5a6a6b33bd1a2dedc8bab1ad515c526b0a93af751d6c0c6a168ed86170c9f99a"
+    },
+    {
+      "id": "noise-01",
+      "file": "noise-01.wav",
+      "duration_s": 4.365,
+      "frames": 69840,
+      "reference": "普瑞赛斯，请在书房电脑上出现。",
+      "proper_names": [
+        "普瑞赛斯"
+      ],
+      "tags": [
+        "短句",
+        "专名",
+        "背景噪声"
+      ],
+      "source": {
+        "kind": "synthetic_noise_mix",
+        "clean_id": "name-01",
+        "noise": "seeded_white_noise",
+        "seed": 20261125,
+        "snr_db": 10
+      },
+      "sha256": "e307460275c7f49915ad95f9db616672e942a61b21863331599a8e1de0f12bd1"
+    },
+    {
+      "id": "silence-01",
+      "file": "silence-01.wav",
+      "duration_s": 3.0,
+      "frames": 48000,
+      "reference": "",
+      "proper_names": [],
+      "tags": [
+        "静音"
+      ],
+      "source": {
+        "kind": "digital_silence"
+      },
+      "sha256": "d303811b8c84619667cd0501342f84ec6cbe69f7aa3856dcf52fabda374c92b8"
+    }
+  ]
+}
