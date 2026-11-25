@@ -31,6 +31,26 @@ if (-not (Test-Path config.toml)) { Copy-Item config.example.toml config.toml }
 
 用 `start.ps1 -Config 路径` 可启动独立配置。数据库相对路径以配置文件所在目录为基准。
 
+### 启用本地语音转写
+
+在 Windows x64 上使用 Python 3.11 环境，安装基础依赖后运行：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r server/requirements-asr.txt
+```
+
+下载 SenseVoiceSmall INT8，将 `model.int8.onnx` 和 `tokens.txt` 放在同一目录。配置路径相对于 TOML 文件目录，修改后重启。[官方模型说明与下载](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html)
+
+```toml
+[voice]
+provider = "sherpa"
+model_dir = "models/sensevoice"
+threads = 4
+timeout_seconds = 10
+```
+
+服务启动时加载模型。推理超时后会结束子进程，下一条录音重新加载。上传端提交单声道 16 kHz、16 位 PCM WAV。[M3 接口与验收](./M3开发切片.md)
+
 ## 配对电脑和手机
 
 1. **配置局域网访问。** 在 `config.toml` 中把 `server.host` 改成 Windows 主机的 Wi-Fi IPv4 地址并重启。电脑和手机接入同一局域网，打开 `http://主机IP:8000/`，端口前用冒号。如果只有电脑能访问，检查 Windows 专用网络入站规则和路由器客户端隔离设置。

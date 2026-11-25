@@ -317,6 +317,24 @@ MIGRATIONS = (
         "ALTER TABLE role_state ADD COLUMN mood_until INTEGER",
         "UPDATE role_state SET mood_until=unixepoch()+7200 WHERE mood<>'calm'",
     ),
+    (
+        """CREATE TABLE voice_turns (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL REFERENCES devices(id),
+            conversation_id INTEGER NOT NULL REFERENCES conversations(id),
+            recording_id TEXT NOT NULL,
+            audio_sha256 TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(status IN ('pending','transcribing','processing_text','completed','failed')),
+            transcript TEXT,
+            message_id INTEGER UNIQUE REFERENCES messages(id),
+            failure_code TEXT,
+            transcription_ms REAL,
+            created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+            updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+            UNIQUE(device_id, recording_id)
+        )""",
+    ),
 )
 
 

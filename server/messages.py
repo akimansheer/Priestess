@@ -11,6 +11,7 @@ from .database import connect
 from .devices import require_admin, require_device
 from .event_store import bounds
 from .memories import capture_memory
+from .rate_limit import MessageRateLimit
 from .replies import CONTEXT_TOO_LONG, SHORTEN_INPUT
 from .role_state import RoleSettings, read_role_state, save_role_state
 
@@ -37,6 +38,17 @@ def user_message_count(conn: sqlite3.Connection, conversation_id: int) -> int:
     ).fetchone()[0]
 
 
+def check_message_limits(
+    conn: sqlite3.Connection, conversation_id: int, device_id: int,
+    max_user_messages: int, message_rate: MessageRateLimit,
+) -> None:
+    if user_message_count(conn, conversation_id) >= max_user_messages:
+        raise HTTPException(409, "会话消息数已达上限")
+    retry_after = message_rate.take(device_id)
+    if retry_after is not None:
+        raise HTTPException(429, "发送过于频繁，请稍后重试", headers={"Retry-After": str(retry_after)})
+
+
 def queue_message(
     conn: sqlite3.Connection, *, user_id: int, conversation_id: int, device_id: int | None,
     client_id: str, text: str, source: str, external_id: str | None = None,
@@ -49,7 +61,7 @@ def queue_message(
            RETURNING id, sequence, status, created_at""",
         (conversation_id, device_id, client_id, text, source, external_id, conversation_id),
     ).fetchone()
-    if source in ("web", "qq"):
+    if source in ("web", "qq", "voice"):
         capture_memory(conn, user_id, row["id"], text)
     conn.execute("INSERT INTO jobs (message_id) VALUES (?)", (row["id"],))
     event = {"message_id": row["id"], "sequence": row["sequence"], "text": text, "role": "user",
@@ -137,12 +149,8 @@ def submit(body: MessageSubmission, request: Request, device: Device) -> dict:
                 raise HTTPException(409, "同一消息 ID 不能提交不同正文")
             return {"message_id": existing["id"], "status": existing["status"]}
 
-        count = user_message_count(conn, body.conversation_id)
-        if count >= request.app.state.max_user_messages:
-            raise HTTPException(409, "会话消息数已达上限")
-        retry_after = request.app.state.message_rate.take(device["id"])
-        if retry_after is not None:
-            raise HTTPException(429, "发送过于频繁，请稍后重试", headers={"Retry-After": str(retry_after)})
+        check_message_limits(conn, body.conversation_id, device["id"],
+                             request.app.state.max_user_messages, request.app.state.message_rate)
 
         row = queue_message(
             conn, user_id=device["user_id"], conversation_id=body.conversation_id, device_id=device["id"],

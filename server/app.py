@@ -24,6 +24,7 @@ from .proactive import ProactiveGenerator, process_proactive, router as proactiv
 from .qq import QQAdapter, QQSettings
 from .rate_limit import MessageRateLimit
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
+from .voice import QUEUE_CAPACITY, Transcriber, recover_voice_turns, router as voice_router, run_voice_worker
 from .webhook import TestDelivery, WebhookSettings, mailbox_send, webhook_router
 
 
@@ -38,6 +39,7 @@ def create_app(
     qq: QQSettings | None = None,
     generate_diary: DiaryGenerator | None = None,
     generate_proactive: ProactiveGenerator | None = None,
+    transcribe: Transcriber | None = None,
 ) -> FastAPI:
     if any(type(limit) is not int or limit < 1 for limit in (messages_per_minute, max_user_messages)):
         raise ValueError("Message limits must be positive integers")
@@ -52,6 +54,7 @@ def create_app(
     async def lifespan(app: FastAPI):
         app.state.schema_version = migrate(database)
         recover_interrupted(database)
+        recover_voice_turns(database)
         if backup_directory is not None:
             await asyncio.to_thread(try_daily_backup, database, backup_directory)
         prune(database)
@@ -62,6 +65,15 @@ def create_app(
         announce_bootstrap()
         stop = asyncio.Event()
         worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds, dispatcher.wake))
+        app.state.voice_queue = None
+        app.state.voice_submit_lock = asyncio.Lock()
+        voice_worker = None
+        if transcribe is not None:
+            app.state.voice_queue = asyncio.Queue(maxsize=QUEUE_CAPACITY)
+            voice_worker = asyncio.create_task(run_voice_worker(
+                database, app.state.voice_queue, transcribe, stop,
+                max_user_messages, app.state.message_rate, dispatcher.wake,
+            ))
         background_worker = None
         if generate_diary is not None or generate_proactive is not None:
             with connect(database, write=True) as conn:
@@ -114,6 +126,8 @@ def create_app(
                     await backups
                 if deliveries is not None:
                     await deliveries
+                if voice_worker is not None:
+                    await voice_worker
 
     app = FastAPI(title="Priestess", lifespan=lifespan)
     app.state.database = database
@@ -130,6 +144,7 @@ def create_app(
     app.include_router(actions_router)
     app.include_router(channels_router)
     app.include_router(deliveries_router)
+    app.include_router(voice_router)
     if webhook is not None:
         app.include_router(webhook_router(database, webhook, webhook_collector))
 

@@ -5,6 +5,7 @@ import os
 import secrets
 import sqlite3
 import tomllib
+from contextlib import ExitStack
 from pathlib import Path
 
 import uvicorn
@@ -13,6 +14,8 @@ from .app import create_app
 from .deepseek import DEFAULT_CONTEXT_WINDOW, DEFAULT_PERSONA_VERSION, DeepSeek
 from .maintenance import DatabaseInUse, database_lock, maintenance_path, promote_device
 from .qq import QQSettings
+from .sherpa_asr import SherpaTranscriber
+from .voice import MAX_FRAMES, fixed_transcript
 from .webhook import WebhookSettings, is_loopback
 
 
@@ -93,6 +96,22 @@ def main() -> None:
         "messages_per_minute": limits.get("messages_per_minute", 30),
         "max_user_messages": limits.get("max_user_messages", 5000),
     }
+    voice = config.get("voice", {})
+    voice_provider = voice.get("provider", "disabled")
+    asr = None
+    if voice_provider == "fixed":
+        app_options["transcribe"] = fixed_transcript
+    elif voice_provider == "sherpa":
+        try:
+            asr = SherpaTranscriber(
+                (config_path.parent / voice["model_dir"]).resolve(), max_pcm_bytes=MAX_FRAMES * 2,
+                threads=voice.get("threads", 4), timeout_seconds=voice.get("timeout_seconds", 10),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            parser.error(f"Invalid voice configuration: {exc}")
+        app_options["transcribe"] = asr
+    elif voice_provider != "disabled":
+        parser.error("voice.provider must be disabled, fixed or sherpa")
     webhook = config.get("webhook", {})
     if webhook.get("enabled", False):
         if not is_loopback(config["server"]["host"]):
@@ -143,7 +162,14 @@ def main() -> None:
         proxy_headers=False,
     ))
     try:
-        with database_lock(database):
+        with database_lock(database), ExitStack() as stack:
+            if asr is not None:
+                stack.callback(asr.close)
+                try:
+                    asr.start()
+                except (OSError, RuntimeError) as exc:
+                    parser.exit(1, f"Could not start local ASR: {exc}\n")
+                logging.getLogger("uvicorn.error").info("Local SenseVoice ASR ready")
             if provider == "deepseek":
                 logging.getLogger("uvicorn.error").info("DeepSeek persona version: %s", generate.persona_version)
             asyncio.run(serve(server, database))
