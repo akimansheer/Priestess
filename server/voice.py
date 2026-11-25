@@ -172,8 +172,9 @@ def process_turn(
                         elapsed=(perf_counter() - started) * 1000):
         return
     transcript = raw.strip() if isinstance(raw, str) else ""
-    if not transcript or len(transcript) > 8000:
-        code = "empty_transcript" if not transcript else "invalid_transcript"
+    has_words = any(character.isalnum() for character in transcript)
+    if not has_words or len(transcript) > 8000:
+        code = "invalid_transcript" if has_words else "empty_transcript"
         advance_turn(database, turn_id, "processing_text", "failed", failure_code=code)
         return
     complete_turn(database, turn_id, transcript, max_user_messages, message_rate, wake)

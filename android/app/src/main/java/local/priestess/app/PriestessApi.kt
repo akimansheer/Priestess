@@ -10,11 +10,15 @@ import java.util.Locale
 
 internal data class Session(val server: String, val credential: String)
 internal data class ChatMessage(val id: Long, val role: String, val text: String, val status: String)
+internal data class VoiceTurn(val id: Long, val status: String, val messageId: Long?, val failure: String?)
 internal data class Snapshot(
     val conversationId: Long,
     val deviceName: String,
     val messages: List<ChatMessage>,
     val avatarVisible: Boolean,
+    val avatarActionId: Long,
+    val actionIds: List<Long>,
+    val eventCursor: Long,
     val resting: Boolean,
 )
 
@@ -42,7 +46,8 @@ internal fun serverOrigin(input: String): String {
 
 internal class PriestessApi(private val server: String, private val credential: String? = null) {
     fun pair(code: String, name: String): Session {
-        val token = request("/api/devices/pair", JSONObject().put("code", code).put("name", name)) { response ->
+        val payload = JSONObject().put("code", code).put("name", name).toString().toByteArray(Charsets.UTF_8)
+        val token = request("/api/devices/pair", payload) { response ->
             response.headerFields.entries
                 .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
                 .flatMap { it.value.flatMap(HttpCookie::parse) }
@@ -58,6 +63,7 @@ internal class PriestessApi(private val server: String, private val credential: 
         val id = existingConversation ?: json("/api/conversations/default", JSONObject()).getLong("conversation_id")
         val history = json("/api/conversations/$id/history")
         val messages = history.getJSONArray("messages")
+        val actions = history.getJSONArray("actions")
         return Snapshot(
             conversationId = id,
             deviceName = device.getString("name"),
@@ -69,8 +75,16 @@ internal class PriestessApi(private val server: String, private val credential: 
                 )
             },
             avatarVisible = history.getBoolean("avatar_visible"),
+            avatarActionId = history.getLong("avatar_action_id"),
+            actionIds = List(actions.length()) { index -> actions.getJSONObject(index).getLong("action_id") },
+            eventCursor = history.getLong("event_cursor"),
             resting = history.getJSONObject("role_state").getBoolean("resting"),
         )
+    }
+
+    fun acknowledge(actionId: Long): Boolean? {
+        val result = json("/api/actions/$actionId/ack", JSONObject())
+        return if (result.getBoolean("apply")) result.getBoolean("avatar_visible") else null
     }
 
     fun send(conversationId: Long, clientId: String, text: String) {
@@ -80,12 +94,29 @@ internal class PriestessApi(private val server: String, private val credential: 
             .put("text", text))
     }
 
-    private fun json(path: String, body: JSONObject? = null): JSONObject =
-        request(path, body) { response ->
-            JSONObject(response.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+    fun uploadVoice(chat: Long, recordingId: String, wav: ByteArray): VoiceTurn =
+        request("/api/voice/transcriptions?conversation_id=$chat&recording_id=$recordingId", wav, "audio/wav") {
+            voiceTurn(readJson(it))
         }
 
-    private fun <T> request(path: String, body: JSONObject?, read: (HttpURLConnection) -> T): T {
+    fun voiceStatus(id: Long): VoiceTurn = voiceTurn(json("/api/voice/transcriptions/$id"))
+
+    private fun voiceTurn(row: JSONObject) = VoiceTurn(
+        row.getLong("turn_id"), row.getString("status"),
+        row.optLong("message_id").takeIf { it > 0 },
+        if (row.isNull("failure_code")) null else row.getString("failure_code"),
+    )
+
+    private fun json(path: String, body: JSONObject? = null): JSONObject =
+        request(path, body?.toString()?.toByteArray(Charsets.UTF_8), read = ::readJson)
+
+    private fun readJson(response: HttpURLConnection) =
+        JSONObject(response.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+
+    private fun <T> request(
+        path: String, body: ByteArray?, contentType: String = "application/json; charset=utf-8",
+        read: (HttpURLConnection) -> T,
+    ): T {
         val connection = URI.create(server + path).toURL().openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -97,10 +128,9 @@ internal class PriestessApi(private val server: String, private val credential: 
             if (body != null) {
                 connection.requestMethod = "POST"
                 connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                val payload = body.toString().toByteArray(Charsets.UTF_8)
-                connection.setFixedLengthStreamingMode(payload.size)
-                connection.outputStream.use { it.write(payload) }
+                connection.setRequestProperty("Content-Type", contentType)
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use { it.write(body) }
             }
             val status = connection.responseCode
             if (status !in 200..299) throw ApiFailure(status)

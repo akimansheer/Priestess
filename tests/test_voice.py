@@ -192,6 +192,18 @@ def test_voice_is_disabled_by_default(session):
     assert submit(client, conversation(client)).status_code == 503
 
 
+def test_voice_does_not_queue_punctuation_only_transcript(harness):
+    with harness(transcribe=lambda _: "。！") as (_, client, database):
+        chat = conversation(client)
+        turn = submit(client, chat).json()
+        result = terminal(client, turn["turn_id"])
+        assert (result["status"], result["failure_code"], result["message_id"]) == (
+            "failed", "empty_transcript", None,
+        )
+        with connect(database) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+
+
 def test_voice_message_reply_and_nickname_are_shared_across_devices(harness):
     nickname_request = "以后叫我星禾。"
     next_question = "你现在怎么称呼我？"

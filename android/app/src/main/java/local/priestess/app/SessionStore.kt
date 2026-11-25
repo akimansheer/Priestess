@@ -35,8 +35,17 @@ internal class SessionStore(context: Context) {
         cipher.updateAAD(session.server.toByteArray(Charsets.UTF_8))
         val encrypted = cipher.iv + cipher.doFinal(session.credential.toByteArray(Charsets.UTF_8))
         if (!preferences.edit().putString("server", session.server)
-                .putString("credential", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit()
+                .putString("credential", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                .remove("event_cursor").commit()
         ) throw IOException("Could not save device session")
+    }
+
+    fun loadCursor(): Long? = preferences.getLong("event_cursor", -1).takeIf { it >= 0 }
+
+    fun saveCursor(cursor: Long) {
+        if (!preferences.edit().putLong("event_cursor", cursor).commit()) {
+            throw IOException("Could not save event cursor")
+        }
     }
 
     fun clear() {

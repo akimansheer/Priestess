@@ -67,7 +67,8 @@ class PairingSmokeTest {
 
     private fun waitForText(text: String, substring: Boolean = false) {
         compose.waitUntil(timeoutMillis = 12_000) {
-            compose.onAllNodes(hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText(text, substring = substring))
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
     }
 

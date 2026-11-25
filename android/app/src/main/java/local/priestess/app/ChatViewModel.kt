@@ -3,11 +3,17 @@ package local.priestess.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.IOException
@@ -15,28 +21,54 @@ import java.security.GeneralSecurityException
 import java.util.UUID
 import javax.net.ssl.SSLException
 
+internal enum class ConnectionState { CONNECTING, LIVE, RECONNECTING }
+internal enum class VoicePhase(val label: String) {
+    IDLE(""), RECORDING("正在录音，松开发送，上滑取消"), LIMIT("已达录音上限，松开发送或上滑取消"),
+    UPLOADING("正在上传录音"), TRANSCRIBING("正在转写"), WAITING_REPLY("等待文字回复"),
+    RETRY(""), NOTICE(""),
+}
+
+internal data class VoiceState(val phase: VoicePhase = VoicePhase.IDLE, val detail: String = phase.label) {
+    val canRecord: Boolean get() = phase == VoicePhase.IDLE || phase == VoicePhase.NOTICE
+}
+
+private class PendingVoice(val conversationId: Long, wav: ByteArray) {
+    val recordingId: String = UUID.randomUUID().toString()
+    var wav: ByteArray? = wav
+    var turnId: Long? = null
+}
+
 internal data class ChatState(
     val initializing: Boolean = true,
     val busy: Boolean = false,
     val server: String = "",
     val paired: Boolean = false,
     val snapshot: Snapshot? = null,
+    val connection: ConnectionState = ConnectionState.CONNECTING,
     val draft: String = "",
     val retrySend: Boolean = false,
     val error: String? = null,
+    val voice: VoiceState = VoiceState(),
 )
 
 internal class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
+    private val syncLock = Mutex()
     private var session: Session? = null
+    private var cursor: Long? = null
     private var pendingId: String? = null
+    private var recording: HeldRecording? = null
+    private var voiceJob: Job? = null
+    private var pendingVoice: PendingVoice? = null
 
     init {
         runRequest {
             try {
-                session = withContext(Dispatchers.IO) { store.load() }
+                val (stored, savedCursor) = withContext(Dispatchers.IO) { store.load() to store.loadCursor() }
+                session = stored
+                cursor = savedCursor.takeIf { stored != null }
             } catch (_: IllegalArgumentException) {
                 clearSession("本机配对记录已失效，请重新配对。")
             } catch (_: GeneralSecurityException) {
@@ -55,6 +87,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             PriestessApi(origin).pair(code.trim(), name.trim()).also(store::save)
         }
         session = stored
+        cursor = null
         mutableState.update { it.copy(server = origin, paired = true) }
         readSnapshot(stored)
     }
@@ -94,17 +127,235 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     fun unpair() = runRequest { clearSession(null) }
 
-    private suspend fun readSnapshot(stored: Session) {
-        val chat = state.value.snapshot?.conversationId
-        val snapshot = withContext(Dispatchers.IO) { PriestessApi(stored.server, stored.credential).snapshot(chat) }
+    fun microphoneDenied() {
+        showVoice(VoicePhase.NOTICE, "麦克风权限未开启。请授权后重新按住说话。")
+    }
+
+    fun startRecording(): Boolean {
+        val stored = session ?: return false
+        val chat = state.value.snapshot?.conversationId ?: return false
+        if (!state.value.voice.canRecord || voiceJob?.isCompleted == false) return false
+        val hold = HeldRecording()
+        recording = hold
+        showVoice(VoicePhase.RECORDING)
+        voiceJob = viewModelScope.launch {
+            val wav = try {
+                hold.wav { showVoice(VoicePhase.LIMIT) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SecurityException) {
+                microphoneDenied()
+                return@launch
+            } catch (_: IOException) {
+                showVoice(VoicePhase.NOTICE, "录音中断或设备不支持此录音格式，请重录。")
+                return@launch
+            } catch (_: IllegalStateException) {
+                showVoice(VoicePhase.NOTICE, "麦克风无法开始录音，请重录。")
+                return@launch
+            } finally {
+                if (recording === hold) recording = null
+            }
+            if (wav == null) {
+                showVoice(VoicePhase.NOTICE, "录音太短，请按住说话后松开。")
+                return@launch
+            }
+            val pending = PendingVoice(chat, wav)
+            pendingVoice = pending
+            submitVoice(stored, pending)
+        }
+        return true
+    }
+
+    fun releaseRecording() {
+        recording?.finish()
+    }
+
+    fun cancelRecording(message: String = "已取消录音") {
+        if (recording?.isHeld != true) return
+        voiceJob?.cancel()
+        recording = null
+        showVoice(VoicePhase.NOTICE, message)
+    }
+
+    fun retryVoice() {
+        val stored = session ?: return
+        val pending = pendingVoice ?: return
+        if (voiceJob?.isCompleted == false || state.value.voice.phase != VoicePhase.RETRY) return
+        voiceJob = viewModelScope.launch { submitVoice(stored, pending) }
+    }
+
+    fun discardVoice() {
+        if (state.value.voice.phase != VoicePhase.RETRY) return
+        pendingVoice = null
+        showVoice(VoicePhase.IDLE)
+    }
+
+    private suspend fun submitVoice(stored: Session, pending: PendingVoice) {
+        val api = PriestessApi(stored.server, stored.credential)
+        try {
+            val existing = pending.turnId
+            showVoice(if (existing == null) VoicePhase.UPLOADING else VoicePhase.TRANSCRIBING)
+            var turn = withContext(Dispatchers.IO) {
+                if (existing == null) api.uploadVoice(pending.conversationId, pending.recordingId, checkNotNull(pending.wav))
+                else api.voiceStatus(existing)
+            }
+            pending.turnId = turn.id
+            pending.wav = null
+            while (turn.status in activeVoiceStatuses) {
+                showVoice(VoicePhase.TRANSCRIBING)
+                delay(500)
+                turn = withContext(Dispatchers.IO) { api.voiceStatus(turn.id) }
+            }
+            val messageId = turn.messageId
+            if (turn.status == "failed") {
+                val reason = when (turn.failure) {
+                    "empty_audio", "empty_transcript" -> "没有识别到语音，请重录。"
+                    "transcription_timeout" -> "语音转写超时，请重录。"
+                    "conversation_limit" -> "会话消息数已达上限。"
+                    "rate_limited" -> "发送过于频繁，请稍后重录。"
+                    else -> "这段录音未能处理，请重录。"
+                }
+                showVoice(VoicePhase.NOTICE, reason)
+            } else if (turn.status == "completed" && messageId != null) {
+                showVoice(VoicePhase.WAITING_REPLY)
+                while (session === stored) {
+                    val status = state.value.snapshot?.messages?.firstOrNull { it.id == messageId }?.status
+                    if (status == "completed" || status == "failed") {
+                        if (status == "failed") showVoice(VoicePhase.NOTICE, "转写已保存，文字回复失败。")
+                        else showVoice(VoicePhase.IDLE)
+                        break
+                    }
+                    readSnapshot(stored)
+                    delay(900)
+                }
+            } else {
+                showVoice(VoicePhase.NOTICE, "未取得可用转写任务，请重录。")
+            }
+            pendingVoice = null
+        } catch (error: ApiFailure) {
+            when (error.status) {
+                401 -> revoke(stored)
+                408, 429, in 500..599 -> showVoice(VoicePhase.RETRY, "语音服务暂时不可用，可重试同一段录音。")
+                else -> {
+                    pendingVoice = null
+                    showVoice(VoicePhase.NOTICE, "录音请求未被接受（HTTP ${error.status}），请重录。")
+                }
+            }
+        } catch (_: IOException) {
+            showVoice(VoicePhase.RETRY, "连接中断，可重试同一段录音。")
+        } catch (_: JSONException) {
+            showVoice(VoicePhase.RETRY, "未能确认语音任务，可重试同一段录音。")
+        }
+    }
+
+    suspend fun synchronize() {
+        val stored = session ?: return
+        var backoff = 1_000L
+        try {
+            while (session === stored) {
+                try {
+                    if (cursor == null || state.value.snapshot == null) readSnapshot(stored)
+                    val after = cursor ?: return
+                    PriestessEvents.stream(stored, after).takeWhile { update ->
+                        when (update) {
+                            StreamUpdate.Opened -> {
+                                // Reconcile acknowledged actions even when the corresponding events expired.
+                                readSnapshot(stored)
+                                backoff = 1_000L
+                                setConnection(ConnectionState.LIVE)
+                                true
+                            }
+                            is StreamUpdate.Event -> when (update.kind) {
+                                "device.revoked" -> throw ApiFailure(401)
+                                "stream.reset" -> {
+                                    setConnection(ConnectionState.RECONNECTING)
+                                    readSnapshot(stored, replaceCursor = true)
+                                    false
+                                }
+                                else -> {
+                                    applyEvent(stored, update)
+                                    session === stored
+                                }
+                            }
+                        }
+                    }.collect {}
+                } catch (error: IOException) {
+                    if (error is ApiFailure && error.status == 401) {
+                        revoke(stored)
+                        return
+                    }
+                } catch (_: JSONException) {
+                    showError("同步收到无法读取的状态，请检查 Priestess 服务版本。")
+                }
+                if (session !== stored) return
+                setConnection(ConnectionState.RECONNECTING)
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(8_000L)
+            }
+        } finally {
+            if (session === stored) setConnection(ConnectionState.CONNECTING)
+        }
+    }
+
+    private suspend fun applyEvent(stored: Session, event: StreamUpdate.Event) = syncLock.withLock {
+        val id = event.id ?: return@withLock
+        if (session !== stored || id <= (cursor ?: -1)) return@withLock
+        if (event.kind in snapshotEvents && id > (state.value.snapshot?.eventCursor ?: -1)) {
+            fetchSnapshot(stored, replaceCursor = false)
+        }
+        saveCursor(id)
+    }
+
+    private suspend fun readSnapshot(stored: Session, replaceCursor: Boolean = false) = syncLock.withLock {
+        if (session === stored) fetchSnapshot(stored, replaceCursor)
+    }
+
+    private suspend fun fetchSnapshot(stored: Session, replaceCursor: Boolean) {
+        val chat = state.value.snapshot?.conversationId.takeUnless { replaceCursor }
+        val snapshot = withContext(Dispatchers.IO) {
+            val api = PriestessApi(stored.server, stored.credential)
+            var latest = api.snapshot(chat)
+            for (id in latest.actionIds) {
+                if (id <= latest.avatarActionId) continue
+                val visible = api.acknowledge(id) ?: continue
+                latest = latest.copy(avatarVisible = visible, avatarActionId = id)
+            }
+            latest
+        }
+        if (replaceCursor || cursor == null) saveCursor(snapshot.eventCursor)
         mutableState.update { it.copy(snapshot = snapshot) }
     }
 
-    private suspend fun clearSession(message: String?) {
+    private suspend fun saveCursor(id: Long) {
+        withContext(Dispatchers.IO) { store.saveCursor(id) }
+        cursor = id
+    }
+
+    private suspend fun clearSession(message: String?, expected: Session? = session) = syncLock.withLock {
+        if (session !== expected) return@withLock
         session = null
+        if (state.value.voice.phase != VoicePhase.IDLE) {
+            recording = null
+            pendingVoice = null
+            // A 401 from the voice job itself must still finish clearing credentials.
+            if (voiceJob != kotlinx.coroutines.currentCoroutineContext()[Job]) voiceJob?.cancel()
+        }
+        cursor = null
         pendingId = null
-        mutableState.update { ChatState(initializing = false, busy = true, server = it.server, error = message) }
-        withContext(Dispatchers.IO) { store.clear() }
+        try {
+            // Clear durable state before hiding the paired screen, which cancels its stream.
+            withContext(Dispatchers.IO) { store.clear() }
+        } finally {
+            mutableState.update { ChatState(initializing = false, busy = it.busy, server = it.server, error = message) }
+        }
+    }
+
+    private suspend fun revoke(stored: Session) {
+        try {
+            clearSession("设备已撤销或凭据失效，请重新配对。", stored)
+        } catch (_: IOException) {
+            showError("设备已失效，系统未能清除本地记录。")
+        }
     }
 
     private fun runRequest(request: suspend () -> Unit) {
@@ -114,13 +365,10 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             try {
                 request()
             } catch (error: ApiFailure) {
-                if (session != null && error.status == 401) {
-                    try {
-                        clearSession("设备已撤销或凭据失效，请重新配对。")
-                    } catch (_: IOException) {
-                        showError("设备已失效，系统未能清除本地记录。")
-                    }
-                } else {
+                val current = session
+                if (error.status == 401 && current != null) {
+                    revoke(current)
+                } else if (state.value.error == null) {
                     showError(when (error.status) {
                         400 -> "配对码无效、已使用或已过期。"
                         409 -> if (session == null) "设备名称已使用。" else "会话消息已达上限或发送冲突。"
@@ -149,4 +397,17 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     }
 
     private fun showError(message: String) = mutableState.update { it.copy(error = message) }
+
+    private fun setConnection(connection: ConnectionState) = mutableState.update { it.copy(connection = connection) }
+
+    private fun showVoice(phase: VoicePhase, detail: String = phase.label) =
+        mutableState.update { it.copy(voice = VoiceState(phase, detail)) }
+
+    private companion object {
+        val activeVoiceStatuses = setOf("pending", "transcribing", "processing_text")
+        val snapshotEvents = setOf(
+            "message.created", "reply.queued", "reply.started", "reply.completed", "reply.failed",
+            "role_state.changed", "device.action",
+        )
+    }
 }

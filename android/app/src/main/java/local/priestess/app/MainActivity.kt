@@ -49,36 +49,34 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: ChatViewModel by viewModels()
 
+    override fun onStop() {
+        model.cancelRecording("已离开前台，录音已取消。")
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            val state by model.state.collectAsStateWithLifecycle()
-            val lifecycle = LocalLifecycleOwner.current.lifecycle
-            LaunchedEffect(lifecycle) {
-                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.refresh() }
-            }
-            val awaitingReply = state.snapshot?.messages?.any {
-                it.role == "user" && it.status in listOf("pending", "running")
-            } == true
-            LaunchedEffect(awaitingReply, state.error, lifecycle) {
-                if (awaitingReply && state.error == null) {
-                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                        while (true) {
-                            delay(1_500)
-                            model.refresh()
-                        }
-                    }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.state.map { it.paired }.distinctUntilChanged().collectLatest { paired ->
+                    if (paired) model.synchronize()
                 }
             }
+        }
+        setContent {
+            val state by model.state.collectAsStateWithLifecycle()
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFFD1BEFF),
                 background = Color(0xFF121019),
@@ -144,6 +142,14 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
             TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
         }
         Text(snapshot?.deviceName ?: state.server, style = MaterialTheme.typography.labelLarge)
+        Text(
+            when (state.connection) {
+                ConnectionState.CONNECTING -> "正在连接同步"
+                ConnectionState.LIVE -> "实时同步已连接"
+                ConnectionState.RECONNECTING -> "正在重新连接"
+            },
+            style = MaterialTheme.typography.labelMedium,
+        )
         if (snapshot != null) {
             val avatar = if (snapshot.avatarVisible) "登场" else "隐藏"
             val activity = if (snapshot.resting) "休息中" else "活动中"
@@ -172,6 +178,7 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
                 Text(if (state.retrySend) "重试发送" else "发送")
             }
         }
+        VoiceInput(state.voice, snapshot != null, model)
         TextButton(onClick = model::unpair, enabled = !state.busy) { Text("清除本机配对") }
     }
 }
