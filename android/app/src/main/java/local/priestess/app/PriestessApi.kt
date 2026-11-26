@@ -102,6 +102,7 @@ internal class PriestessApi(private val server: String, private val credential: 
 
     fun voiceStatus(id: Long): VoiceTurn = voiceTurn(json("/api/voice/transcriptions/$id"))
 
+    fun synthesisStatus(id: Long): JSONObject = json("/api/voice/transcriptions/$id/synthesis")
     fun downloadVoice(clip: PlaybackClip): ByteArray =
         request(clip.path, null, accept = "audio/wav") { response ->
             if (response.contentType?.substringBefore(';') != "audio/wav") throw IOException("Invalid audio type")

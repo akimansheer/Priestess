@@ -18,8 +18,9 @@ internal data class PlaybackClip(val synthesisId: Long, val turnId: Long, val ex
     val remainingMillis: Long get() = expiresAt * 1000 - System.currentTimeMillis()
 
     companion object {
-        fun fromEvent(data: String): PlaybackClip? {
-            val payload = JSONObject(data)
+        fun fromEvent(data: String): PlaybackClip? = fromPayload(JSONObject(data))
+
+        fun fromPayload(payload: JSONObject): PlaybackClip? {
             val clip = PlaybackClip(payload.getLong("synthesis_id"), payload.getLong("voice_turn_id"),
                 payload.getLong("expires_at"))
             return clip.takeIf {

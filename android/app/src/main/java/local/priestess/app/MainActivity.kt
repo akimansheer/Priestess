@@ -1,9 +1,15 @@
 package local.priestess.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -53,12 +60,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: ChatViewModel by viewModels()
+    private val notificationHit = MutableStateFlow<String?>(null)
 
     override fun onStart() {
         super.onStart()
@@ -70,13 +80,48 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onResume() {
+        super.onResume()
+        WakeControl.visible = true
+    }
+
+    override fun onPause() {
+        WakeControl.visible = false
+        WakeControl.requireNotificationTap()
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readWakeIntent(intent)
+    }
+
+    private fun readWakeIntent(intent: Intent) {
+        intent.getStringExtra(WakeService.EXTRA_HIT)?.let { notificationHit.value = it }
+        intent.removeExtra(WakeService.EXTRA_HIT)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readWakeIntent(intent)
         enableEdgeToEdge()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 model.state.map { it.paired }.distinctUntilChanged().collectLatest { paired ->
                     if (paired) model.synchronize()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val chatReady = model.state.map { it.snapshot != null }.distinctUntilChanged()
+                combine(chatReady, WakeControl.state, notificationHit) { ready, wake, tapped ->
+                    if (!ready) null else wake.hit?.takeIf { !it.needsTap || it.token == tapped }
+                }.collect { hit ->
+                    if (hit != null) {
+                        model.onWake(hit.token, hit.needsTap)
+                        if (notificationHit.value == hit.token) notificationHit.value = null
+                    }
                 }
             }
         }
@@ -185,7 +230,44 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
         }
         PlaybackControls(state.playback, state.voice.canRecord, model)
         VoiceInput(state.voice, snapshot != null, model)
+        WakeControls(snapshot != null, model)
         TextButton(onClick = model::unpair, enabled = !state.busy) { Text("清除本机配对") }
+    }
+}
+
+@Composable
+private fun WakeControls(hasConversation: Boolean, model: ChatViewModel) {
+    val wake by WakeControl.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            model.toggleWake()
+        } else model.microphoneDenied()
+    }
+    val label = wake.notice ?: when {
+        !wake.enabled -> null
+        wake.hit?.needsTap == true -> "已听到唤醒词，等待通知确认"
+        wake.capturing -> "正在本地监听「普瑞赛斯」"
+        wake.voiceBusy || wake.playbackBusy -> "本地唤醒已暂停"
+        else -> "准备监听"
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+        TextButton(enabled = hasConversation, onClick = {
+            if (wake.enabled) model.toggleWake()
+            else {
+                val needed = buildList {
+                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.RECORD_AUDIO)
+                    }
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                if (needed.isEmpty()) model.toggleWake() else permissions.launch(needed.toTypedArray())
+            }
+        }) { Text(if (wake.enabled) "停止唤醒" else "开启本地唤醒") }
     }
 }
 

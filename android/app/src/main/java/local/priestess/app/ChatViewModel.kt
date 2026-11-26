@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -24,7 +25,9 @@ import javax.net.ssl.SSLException
 internal enum class ConnectionState { CONNECTING, LIVE, RECONNECTING }
 internal enum class VoicePhase(val label: String) {
     IDLE(""), RECORDING("正在录音，松开发送，上滑取消"), LIMIT("已达录音上限，松开发送或上滑取消"),
+    WAKE_RECORDING("已唤醒，正在录音，最多 6 秒"),
     UPLOADING("正在上传录音"), TRANSCRIBING("正在转写"), WAITING_REPLY("等待文字回复"),
+    WAITING_AUDIO("等待语音合成"),
     RETRY(""), NOTICE(""),
 }
 
@@ -149,6 +152,22 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         stopPlayback()
     }
 
+    fun toggleWake() {
+        if (WakeControl.state.value.enabled) {
+            WakeService.stop(getApplication())
+            if (recording?.automatic == true) cancelRecording("已关闭唤醒，录音已取消。")
+        } else if (foreground && session != null && state.value.snapshot != null) {
+            WakeService.start(getApplication())
+        }
+    }
+
+    fun onWake(token: String, fromNotification: Boolean) {
+        if (!foreground || session == null || state.value.snapshot == null ||
+            voiceJob?.isCompleted == false || !WakeControl.claim(token, fromNotification)) return
+        if (state.value.voice.phase == VoicePhase.RETRY) discardVoice()
+        if (!startRecording(automatic = true)) WakeControl.voiceBusy(false)
+    }
+
     fun stopPlayback() {
         playbackJob?.cancel()
         playbackJob = null
@@ -172,6 +191,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         playbackJob = viewModelScope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) { PriestessApi(stored.server, stored.credential).downloadVoice(clip) }
+                WakeControl.microphone.withLock { }
                 if (clip.remainingMillis <= 0) {
                     expireClip()
                 } else {
@@ -208,37 +228,41 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         mutableState.update { it.copy(playback = PlaybackState(notice = "语音音频已不可用。")) }
     }
 
-    private fun showPlayback(phase: PlaybackPhase, notice: String? = null) =
+    private fun showPlayback(phase: PlaybackPhase, notice: String? = null) {
+        WakeControl.playbackBusy(phase != PlaybackPhase.READY)
         mutableState.update { it.copy(playback = it.playback.copy(phase = phase, notice = notice)) }
+    }
 
-    fun startRecording(): Boolean {
+    fun startRecording(automatic: Boolean = false): Boolean {
         val stored = session ?: return false
         val chat = state.value.snapshot?.conversationId ?: return false
         if (!state.value.voice.canRecord || voiceJob?.isCompleted == false) return false
+        WakeControl.voiceBusy(true)
         stopPlayback()
-        val hold = HeldRecording()
+        val hold = HeldRecording(automatic)
         recording = hold
-        showVoice(VoicePhase.RECORDING)
-        voiceJob = viewModelScope.launch {
+        showVoice(if (automatic) VoicePhase.WAKE_RECORDING else VoicePhase.RECORDING)
+        launchVoice {
             val wav = try {
-                hold.wav { showVoice(VoicePhase.LIMIT) }
+                WakeControl.microphone.withLock { hold.wav { showVoice(VoicePhase.LIMIT) } }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SecurityException) {
                 microphoneDenied()
-                return@launch
+                return@launchVoice
             } catch (_: IOException) {
                 showVoice(VoicePhase.NOTICE, "录音中断或设备不支持此录音格式，请重录。")
-                return@launch
+                return@launchVoice
             } catch (_: IllegalStateException) {
                 showVoice(VoicePhase.NOTICE, "麦克风无法开始录音，请重录。")
-                return@launch
+                return@launchVoice
             } finally {
                 if (recording === hold) recording = null
             }
             if (wav == null) {
-                showVoice(VoicePhase.NOTICE, "录音太短，请按住说话后松开。")
-                return@launch
+                showVoice(VoicePhase.NOTICE, if (automatic) "没有听到指令，已结束本轮。"
+                    else "录音太短，请按住说话后松开。")
+                return@launchVoice
             }
             val pending = PendingVoice(chat, wav)
             pendingVoice = pending
@@ -262,7 +286,18 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         val stored = session ?: return
         val pending = pendingVoice ?: return
         if (voiceJob?.isCompleted == false || state.value.voice.phase != VoicePhase.RETRY) return
-        voiceJob = viewModelScope.launch { submitVoice(stored, pending) }
+        launchVoice { submitVoice(stored, pending) }
+    }
+
+    private fun launchVoice(block: suspend () -> Unit) {
+        WakeControl.voiceBusy(true)
+        voiceJob = viewModelScope.launch {
+            try {
+                block()
+            } finally {
+                WakeControl.voiceBusy(false)
+            }
+        }
     }
 
     fun discardVoice() {
@@ -303,7 +338,10 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                     val status = state.value.snapshot?.messages?.firstOrNull { it.id == messageId }?.status
                     if (status == "completed" || status == "failed") {
                         if (status == "failed") showVoice(VoicePhase.NOTICE, "转写已保存，文字回复失败。")
-                        else showVoice(VoicePhase.IDLE)
+                        else {
+                            awaitSynthesis(stored, api, turn.id)
+                            showVoice(VoicePhase.IDLE)
+                        }
                         break
                     }
                     readSnapshot(stored)
@@ -326,6 +364,40 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             showVoice(VoicePhase.RETRY, "连接中断，可重试同一段录音。")
         } catch (_: JSONException) {
             showVoice(VoicePhase.RETRY, "未能确认语音任务，可重试同一段录音。")
+        }
+    }
+
+    private suspend fun awaitSynthesis(stored: Session, api: PriestessApi, turnId: Long) {
+        try {
+            withTimeoutOrNull(15_000) {
+                while (session === stored) {
+                    val payload = withContext(Dispatchers.IO) { api.synthesisStatus(turnId) }
+                    when (payload.getString("status")) {
+                        "ready" -> {
+                            val clip = PlaybackClip.fromPayload(payload) ?: return@withTimeoutOrNull
+                            syncLock.withLock {
+                                if (session === stored && clip.synthesisId != state.value.playback.clip?.synthesisId) {
+                                    cursor?.let { saveCursor(it, clip) }
+                                    selectClip(clip)
+                                    playVoice(stored, clip)
+                                }
+                            }
+                            return@withTimeoutOrNull
+                        }
+                        "pending", "running" -> {
+                            showVoice(VoicePhase.WAITING_AUDIO)
+                            delay(500)
+                        }
+                        else -> return@withTimeoutOrNull
+                    }
+                }
+            }
+        } catch (error: ApiFailure) {
+            if (error.status == 401) revoke(stored)
+        } catch (_: IOException) {
+            // Text has already been saved. A late SSE event can still deliver audio.
+        } catch (_: JSONException) {
+            // An incompatible audio response does not invalidate the voice turn.
         }
     }
 
@@ -427,6 +499,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private suspend fun clearSession(message: String?, expected: Session? = session) = syncLock.withLock {
         if (session !== expected) return@withLock
         session = null
+        WakeService.stop(getApplication())
         stopPlayback()
         expiryJob?.cancel()
         if (state.value.voice.phase != VoicePhase.IDLE) {

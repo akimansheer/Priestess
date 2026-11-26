@@ -11,8 +11,8 @@ android {
         applicationId 'local.priestess.app'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.4'
+        versionCode 5
+        versionName '0.5'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildFeatures {
@@ -26,6 +26,8 @@ android {
         jvmTarget = '17'
     }
 }
+
+apply from: 'wake-assets.gradle'
 
 dependencies {
     implementation platform('androidx.compose:compose-bom:2025.02.00')

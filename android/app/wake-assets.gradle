@@ -1,0 +1,67 @@
+import java.security.MessageDigest
+
+def verifiedAsset = { String taskName, String name, String id, String sha256, String localPath ->
+    def output = layout.buildDirectory.file("wake-downloads/$name")
+    def fetch = tasks.register(taskName) {
+        outputs.file(output)
+        inputs.property('sha256', sha256)
+        doLast {
+            def target = output.get().asFile
+            target.parentFile.mkdirs()
+            def incoming = new File(target.parentFile, "${target.name}.part")
+            try {
+                def local = rootProject.file("../data/$localPath")
+                if (local.isFile()) {
+                    java.nio.file.Files.copy(local.toPath(), incoming.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                } else {
+                    def connection = URI.create("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/assets/"
+                        + "${id}?priestess=${System.currentTimeMillis()}").toURL().openConnection()
+                    connection.setRequestProperty('Accept', 'application/octet-stream')
+                    connection.setRequestProperty('User-Agent', 'Priestess Android build')
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 30000
+                    connection.inputStream.withCloseable { input ->
+                        incoming.withOutputStream { stream -> stream << input }
+                    }
+                }
+                def digest = MessageDigest.getInstance('SHA-256')
+                incoming.withInputStream { stream ->
+                    byte[] buffer = new byte[65536]
+                    int count
+                    while ((count = stream.read(buffer)) != -1) digest.update(buffer, 0, count)
+                }
+                if (digest.digest().encodeHex().toString() != sha256) {
+                    throw new GradleException("SHA-256 verification failed for $name")
+                }
+                java.nio.file.Files.move(incoming.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                incoming.delete()
+            }
+        }
+    }
+    [file: output, task: fetch]
+}
+
+def runtime = verifiedAsset('resolveWakeRuntime', 'sherpa-onnx-2.0.3.aar', '778921597',
+    '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50',
+    'm3-06-2/sherpa-onnx-2.0.3.aar')
+def modelName = 'sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01'
+def model = verifiedAsset('resolveWakeModel', "${modelName}.tar.bz2", '191975136',
+    'b2f7c89690dc8ce4c6ed6afeab7cd800c36ad1421fb6b6302b4a4b194cf7f35f',
+    "m3-06-1/${modelName}.tar.bz2")
+
+def wakeAssets = layout.buildDirectory.dir('generated/wakeAssets')
+def prepare = tasks.register('prepareWakeAssets', Sync) {
+    dependsOn(model.task)
+    from({ tarTree(resources.bzip2(model.file.get().asFile)) }) {
+        include "${modelName}/tokens.txt", "${modelName}/*-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+        eachFile { details -> details.path = "kws/${details.name}" }
+    }
+    includeEmptyDirs = false
+    into(wakeAssets)
+}
+android.sourceSets.main.assets.srcDir(wakeAssets)
+tasks.named('preBuild').configure { dependsOn(prepare) }
+dependencies.add('implementation', files(runtime.file).builtBy(runtime.task))

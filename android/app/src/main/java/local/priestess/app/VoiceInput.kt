@@ -51,6 +51,12 @@ internal fun VoiceInput(state: VoiceState, hasConversation: Boolean, model: Chat
                 TextButton(onClick = model::discardVoice) { Text("放弃重试") }
             }
         }
+        if (state.phase == VoicePhase.WAKE_RECORDING) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = model::releaseRecording) { Text("结束并发送") }
+                TextButton(onClick = { model.cancelRecording() }) { Text("取消本轮") }
+            }
+        }
         Surface(
             Modifier.fillMaxWidth().testTag("holdToTalk")
                 .semantics {
