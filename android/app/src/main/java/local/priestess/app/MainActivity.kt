@@ -60,8 +60,13 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model: ChatViewModel by viewModels()
 
+    override fun onStart() {
+        super.onStart()
+        model.enterForeground()
+    }
+
     override fun onStop() {
-        model.cancelRecording("已离开前台，录音已取消。")
+        model.leaveForeground()
         super.onStop()
     }
 
@@ -178,8 +183,29 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
                 Text(if (state.retrySend) "重试发送" else "发送")
             }
         }
+        PlaybackControls(state.playback, state.voice.canRecord, model)
         VoiceInput(state.voice, snapshot != null, model)
         TextButton(onClick = model::unpair, enabled = !state.busy) { Text("清除本机配对") }
+    }
+}
+
+@Composable
+private fun PlaybackControls(state: PlaybackState, canReplay: Boolean, model: ChatViewModel) {
+    val label = state.notice ?: when (state.phase) {
+        PlaybackPhase.LOADING -> "正在加载语音"
+        PlaybackPhase.PLAYING -> "正在播报"
+        PlaybackPhase.READY -> null
+    }
+    if (state.clip == null && label == null) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label ?: "语音回复", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+        if (state.clip != null) {
+            if (state.phase == PlaybackPhase.READY) {
+                TextButton(onClick = model::replayVoice, enabled = canReplay) { Text("重播语音") }
+            } else {
+                TextButton(onClick = model::stopPlayback) { Text("停止播报") }
+            }
+        }
     }
 }
 

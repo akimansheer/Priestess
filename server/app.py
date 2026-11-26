@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
 from threading import Event
@@ -24,6 +24,8 @@ from .proactive import ProactiveGenerator, process_proactive, router as proactiv
 from .qq import QQAdapter, QQSettings
 from .rate_limit import MessageRateLimit
 from .replies import LEASE_SECONDS, ReplyInput, fixed_reply, run_worker
+from .synthesis import DEFAULT_TIMEOUT_SECONDS, Synthesizer, recover_synthesis, run_synthesis
+from .synthesis import router as synthesis_router
 from .voice import QUEUE_CAPACITY, Transcriber, recover_voice_turns, router as voice_router, run_voice_worker
 from .webhook import TestDelivery, WebhookSettings, mailbox_send, webhook_router
 
@@ -40,9 +42,13 @@ def create_app(
     generate_diary: DiaryGenerator | None = None,
     generate_proactive: ProactiveGenerator | None = None,
     transcribe: Transcriber | None = None,
+    synthesize: Synthesizer | None = None,
+    synthesis_timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> FastAPI:
     if any(type(limit) is not int or limit < 1 for limit in (messages_per_minute, max_user_messages)):
         raise ValueError("Message limits must be positive integers")
+    if type(synthesis_timeout) not in (int, float) or not 0 < synthesis_timeout <= 60:
+        raise ValueError("tts.timeout_seconds must be greater than 0 and at most 60")
     if frontend is None:
         frontend = Path(__file__).resolve().parents[1] / "web" / "dist"
     if not (frontend / "index.html").is_file():
@@ -55,6 +61,7 @@ def create_app(
         app.state.schema_version = migrate(database)
         recover_interrupted(database)
         recover_voice_turns(database)
+        recover_synthesis(database)
         if backup_directory is not None:
             await asyncio.to_thread(try_daily_backup, database, backup_directory)
         prune(database)
@@ -64,7 +71,12 @@ def create_app(
         dispatch_task = asyncio.create_task(dispatcher.run())
         announce_bootstrap()
         stop = asyncio.Event()
-        worker = asyncio.create_task(run_worker(database, generate, stop, lease_seconds, dispatcher.wake))
+        worker = asyncio.create_task(run_worker(
+            database, generate, stop, lease_seconds, dispatcher.wake, enable_synthesis=synthesize is not None,
+        ))
+        synthesis_worker = asyncio.create_task(run_synthesis(
+            database, synthesize, stop, synthesis_timeout, dispatcher.wake,
+        )) if synthesize is not None else None
         app.state.voice_queue = None
         app.state.voice_submit_lock = asyncio.Lock()
         voice_worker = None
@@ -113,6 +125,10 @@ def create_app(
         finally:
             qq_stop.set()
             stop.set()
+            if synthesis_worker is not None:
+                synthesis_worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await synthesis_worker
             try:
                 await worker
             finally:
@@ -134,6 +150,7 @@ def create_app(
     app.state.message_rate = MessageRateLimit(messages_per_minute)
     app.state.max_user_messages = max_user_messages
     app.state.diary_enabled = generate_diary is not None
+    app.state.synthesis_enabled = synthesize is not None
     app.add_middleware(RequestLogMiddleware)
     app.include_router(router)
     app.include_router(messages_router)
@@ -145,6 +162,7 @@ def create_app(
     app.include_router(channels_router)
     app.include_router(deliveries_router)
     app.include_router(voice_router)
+    app.include_router(synthesis_router)
     if webhook is not None:
         app.include_router(webhook_router(database, webhook, webhook_collector))
 

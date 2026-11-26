@@ -20,12 +20,17 @@ def bounds(conn: Connection, user_id: int) -> tuple[int, int]:
 def prune(database: Path) -> None:
     with connect(database, write=True) as conn:
         conn.execute(
+            """UPDATE synthesis_jobs SET status='failed', failure_code='audio_expired', audio_wav=NULL
+               WHERE status='ready' AND expires_at <= unixepoch()"""
+        )
+        conn.execute(
             """CREATE TEMP TABLE event_prune AS
                WITH ordinary AS (
                    SELECT e.id, e.user_id, e.created_at,
                           ROW_NUMBER() OVER (PARTITION BY e.user_id ORDER BY e.id DESC) AS rank
                    FROM events e
-                   WHERE NOT EXISTS (
+                   WHERE NOT (e.kind='voice.ready' AND COALESCE(e.expires_at > unixepoch(), 0))
+                   AND NOT EXISTS (
                        SELECT 1 FROM jobs j
                        WHERE e.kind IN ('message.created','reply.queued','reply.started','reply.failed')
                          AND j.message_id = CASE WHEN json_valid(e.payload)
@@ -63,7 +68,7 @@ def replay(database: Path, user_id: int, device_id: int, cursor: int):
         if not floor <= cursor <= latest:
             return "stream.reset", []
         rows = conn.execute(
-            """SELECT id, kind, payload FROM events WHERE user_id = ? AND id > ?
+            """SELECT id, kind, payload, expires_at FROM events WHERE user_id = ? AND id > ?
                AND (target_device_id IS NULL OR target_device_id = ?)
                AND (expires_at IS NULL OR expires_at > unixepoch())
                ORDER BY id LIMIT ?""",
@@ -76,7 +81,7 @@ def read_live_batch(database: Path, cursor: int):
     with connect(database) as conn:
         active = {row[0] for row in conn.execute("SELECT id FROM devices WHERE revoked_at IS NULL")}
         rows = conn.execute(
-            """SELECT id, user_id, target_device_id, kind, payload,
+            """SELECT id, user_id, target_device_id, kind, payload, expires_at,
                       expires_at IS NULL OR expires_at > unixepoch() AS deliverable
                FROM events WHERE id > ? ORDER BY id LIMIT ?""",
             (cursor, BATCH_SIZE),

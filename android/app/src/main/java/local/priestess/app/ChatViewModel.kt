@@ -49,6 +49,7 @@ internal data class ChatState(
     val retrySend: Boolean = false,
     val error: String? = null,
     val voice: VoiceState = VoiceState(),
+    val playback: PlaybackState = PlaybackState(),
 )
 
 internal class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,13 +63,20 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private var recording: HeldRecording? = null
     private var voiceJob: Job? = null
     private var pendingVoice: PendingVoice? = null
+    private val player = VoicePlayback(application)
+    private var playbackJob: Job? = null
+    private var expiryJob: Job? = null
+    private var foreground = false
 
     init {
         runRequest {
             try {
-                val (stored, savedCursor) = withContext(Dispatchers.IO) { store.load() to store.loadCursor() }
+                val (stored, savedCursor, clip) = withContext(Dispatchers.IO) {
+                    Triple(store.load(), store.loadCursor(), store.loadClip())
+                }
                 session = stored
                 cursor = savedCursor.takeIf { stored != null }
+                if (stored != null && clip != null) selectClip(clip)
             } catch (_: IllegalArgumentException) {
                 clearSession("本机配对记录已失效，请重新配对。")
             } catch (_: GeneralSecurityException) {
@@ -131,10 +139,83 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         showVoice(VoicePhase.NOTICE, "麦克风权限未开启。请授权后重新按住说话。")
     }
 
+    fun enterForeground() {
+        foreground = true
+    }
+
+    fun leaveForeground() {
+        foreground = false
+        cancelRecording("已离开前台，录音已取消。")
+        stopPlayback()
+    }
+
+    fun stopPlayback() {
+        playbackJob?.cancel()
+        playbackJob = null
+        player.stop()
+        if (state.value.playback.phase != PlaybackPhase.READY) showPlayback(PlaybackPhase.READY)
+    }
+
+    fun replayVoice() {
+        val stored = session ?: return
+        val clip = state.value.playback.clip ?: return
+        if (state.value.playback.phase == PlaybackPhase.READY) playVoice(stored, clip)
+    }
+
+    private fun playVoice(stored: Session, clip: PlaybackClip) {
+        if (!foreground || recording != null) return
+        if (clip.remainingMillis <= 0) {
+            expireClip()
+            return
+        }
+        showPlayback(PlaybackPhase.LOADING)
+        playbackJob = viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { PriestessApi(stored.server, stored.credential).downloadVoice(clip) }
+                if (clip.remainingMillis <= 0) {
+                    expireClip()
+                } else {
+                    player.play(bytes, started = { showPlayback(PlaybackPhase.PLAYING) },
+                        finished = { showPlayback(PlaybackPhase.READY, it) })
+                }
+            } catch (error: ApiFailure) {
+                when (error.status) {
+                    401 -> {
+                        playbackJob = null
+                        revoke(stored)
+                    }
+                    404, 410 -> expireClip()
+                    else -> showPlayback(PlaybackPhase.READY, "音频暂时不可用，可重播。")
+                }
+            } catch (_: IOException) {
+                showPlayback(PlaybackPhase.READY, "音频下载失败，可重播。")
+            }
+        }
+    }
+
+    private fun selectClip(clip: PlaybackClip) {
+        stopPlayback()
+        expiryJob?.cancel()
+        mutableState.update { it.copy(playback = PlaybackState(clip)) }
+        expiryJob = viewModelScope.launch {
+            delay(clip.remainingMillis.coerceAtLeast(0))
+            expireClip()
+        }
+    }
+
+    private fun expireClip() {
+        stopPlayback()
+        mutableState.update { it.copy(playback = PlaybackState(notice = "语音音频已不可用。")) }
+    }
+
+    private fun showPlayback(phase: PlaybackPhase, notice: String? = null) =
+        mutableState.update { it.copy(playback = it.playback.copy(phase = phase, notice = notice)) }
+
     fun startRecording(): Boolean {
         val stored = session ?: return false
         val chat = state.value.snapshot?.conversationId ?: return false
         if (!state.value.voice.canRecord || voiceJob?.isCompleted == false) return false
+        stopPlayback()
         val hold = HeldRecording()
         recording = hold
         showVoice(VoicePhase.RECORDING)
@@ -303,7 +384,19 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         if (event.kind in snapshotEvents && id > (state.value.snapshot?.eventCursor ?: -1)) {
             fetchSnapshot(stored, replaceCursor = false)
         }
-        saveCursor(id)
+        val clip = if (event.kind == "voice.ready") {
+            try {
+                PlaybackClip.fromEvent(event.data)
+            } catch (_: JSONException) {
+                null
+            }
+        } else null
+        val fresh = clip?.takeUnless { it.synthesisId == state.value.playback.clip?.synthesisId }
+        saveCursor(id, fresh)
+        if (fresh != null) {
+            selectClip(fresh)
+            playVoice(stored, fresh)
+        }
     }
 
     private suspend fun readSnapshot(stored: Session, replaceCursor: Boolean = false) = syncLock.withLock {
@@ -326,14 +419,16 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         mutableState.update { it.copy(snapshot = snapshot) }
     }
 
-    private suspend fun saveCursor(id: Long) {
-        withContext(Dispatchers.IO) { store.saveCursor(id) }
+    private suspend fun saveCursor(id: Long, clip: PlaybackClip? = null) {
+        withContext(Dispatchers.IO) { store.saveCursor(id, clip) }
         cursor = id
     }
 
     private suspend fun clearSession(message: String?, expected: Session? = session) = syncLock.withLock {
         if (session !== expected) return@withLock
         session = null
+        stopPlayback()
+        expiryJob?.cancel()
         if (state.value.voice.phase != VoicePhase.IDLE) {
             recording = null
             pendingVoice = null
@@ -402,6 +497,10 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     private fun showVoice(phase: VoicePhase, detail: String = phase.label) =
         mutableState.update { it.copy(voice = VoiceState(phase, detail)) }
+
+    override fun onCleared() {
+        player.stop()
+    }
 
     private companion object {
         val activeVoiceStatuses = setOf("pending", "transcribing", "processing_text")

@@ -39,3 +39,8 @@ provider = "disabled"
 # model_dir = "models/sensevoice"
 # threads = 4
 # timeout_seconds = 10
+
+[tts]
+# fixed 生成本地测试音，供 M3-05 验证合成任务。
+provider = "disabled"
+# timeout_seconds = 10

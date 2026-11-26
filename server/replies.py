@@ -9,6 +9,7 @@ from pathlib import Path
 from time import perf_counter, time
 
 from .database import connect
+from .synthesis import queue_synthesis
 
 LEASE_SECONDS = 10
 POLL_SECONDS = 0.5
@@ -86,7 +87,7 @@ def claim(
 
 def finish(
     database: Path, job: sqlite3.Row, reply: str | None, on_event: Callable[[], None] | None = None,
-    *, model_ms: float | None = None, failure_code: str | None = None,
+    *, model_ms: float | None = None, failure_code: str | None = None, enable_synthesis: bool = False,
 ) -> None:
     status = "failed" if reply is None else "completed"
     with connect(database, write=True, on_commit=on_event) as conn:
@@ -126,6 +127,8 @@ def finish(
             ).fetchone()["id"]
             if reply is not None:
                 record_event(conn, job, "reply.completed", {"message_id": job["message_id"], "reply_id": reply_id})
+                if enable_synthesis and job["source"] == "voice":
+                    queue_synthesis(conn, reply_id, job["message_id"])
             conn.execute(
                 """INSERT INTO deliveries(channel_event_id, message_id)
                    SELECT id, ? FROM channel_events WHERE message_id = ?""",
@@ -140,7 +143,7 @@ def finish(
 
 def process_next(
     database: Path, generate: Callable[[ReplyInput], str], lease_seconds: int,
-    on_event: Callable[[], None] | None = None,
+    on_event: Callable[[], None] | None = None, *, enable_synthesis: bool = False,
 ) -> bool:
     job = claim(database, lease_seconds, on_event)
     if job is None:
@@ -155,17 +158,19 @@ def process_next(
     except Exception:
         reply = None
     finish(database, job, reply, on_event, model_ms=round((perf_counter() - started) * 1000, 1),
-           failure_code=failure_code)
+           failure_code=failure_code, enable_synthesis=enable_synthesis)
     return True
 
 
 async def run_worker(
     database: Path, generate: Callable[[ReplyInput], str], stop: asyncio.Event, lease_seconds: int,
-    on_event: Callable[[], None],
+    on_event: Callable[[], None], *, enable_synthesis: bool = False,
 ) -> None:
     while not stop.is_set():
         try:
-            if await asyncio.to_thread(process_next, database, generate, lease_seconds, on_event):
+            if await asyncio.to_thread(
+                process_next, database, generate, lease_seconds, on_event, enable_synthesis=enable_synthesis,
+            ):
                 continue
         except sqlite3.Error:
             logger.exception("Reply worker database operation failed")

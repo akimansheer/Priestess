@@ -1,6 +1,7 @@
 package local.priestess.app
 
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpCookie
 import java.net.HttpURLConnection
@@ -101,6 +102,22 @@ internal class PriestessApi(private val server: String, private val credential: 
 
     fun voiceStatus(id: Long): VoiceTurn = voiceTurn(json("/api/voice/transcriptions/$id"))
 
+    fun downloadVoice(clip: PlaybackClip): ByteArray =
+        request(clip.path, null, accept = "audio/wav") { response ->
+            if (response.contentType?.substringBefore(';') != "audio/wav") throw IOException("Invalid audio type")
+            response.inputStream.use { stream ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > 2 * 1024 * 1024) throw IOException("Audio is too large")
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+        }
+
     private fun voiceTurn(row: JSONObject) = VoiceTurn(
         row.getLong("turn_id"), row.getString("status"),
         row.optLong("message_id").takeIf { it > 0 },
@@ -115,6 +132,7 @@ internal class PriestessApi(private val server: String, private val credential: 
 
     private fun <T> request(
         path: String, body: ByteArray?, contentType: String = "application/json; charset=utf-8",
+        accept: String = "application/json",
         read: (HttpURLConnection) -> T,
     ): T {
         val connection = URI.create(server + path).toURL().openConnection() as HttpURLConnection
@@ -123,7 +141,7 @@ internal class PriestessApi(private val server: String, private val credential: 
             connection.connectTimeout = 5_000
             connection.readTimeout = 8_000
             connection.useCaches = false
-            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Accept", accept)
             credential?.let { connection.setRequestProperty("Cookie", "priestess_device=$it") }
             if (body != null) {
                 connection.requestMethod = "POST"

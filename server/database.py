@@ -335,6 +335,27 @@ MIGRATIONS = (
             UNIQUE(device_id, recording_id)
         )""",
     ),
+    (
+        """CREATE TABLE synthesis_jobs (
+            id INTEGER PRIMARY KEY,
+            voice_turn_id INTEGER NOT NULL UNIQUE REFERENCES voice_turns(id),
+            assistant_message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','running','ready','failed')),
+            attempts INTEGER NOT NULL DEFAULT 0,
+            failure_code TEXT,
+            audio_wav BLOB,
+            synthesis_ms REAL,
+            updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+            CHECK ((status='ready') = (audio_wav IS NOT NULL)),
+            CHECK ((status='failed') = (failure_code IS NOT NULL))
+        )""",
+        "CREATE INDEX synthesis_jobs_pending ON synthesis_jobs(id) WHERE status='pending'",
+    ),
+    (
+        "ALTER TABLE synthesis_jobs ADD COLUMN expires_at INTEGER",
+        "UPDATE synthesis_jobs SET expires_at=updated_at+3600 WHERE status='ready'",
+        "CREATE INDEX synthesis_jobs_expiry ON synthesis_jobs(expires_at) WHERE status='ready'",
+    ),
 )
 
 

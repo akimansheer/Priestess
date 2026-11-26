@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
+from time import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -144,7 +145,8 @@ async def stream_events(request: Request, device: Device, after: str = "0"):
                     return
                 for row in rows:
                     cursor = row["id"]
-                    yield format_event(row)
+                    if row["expires_at"] is None or row["expires_at"] > time():
+                        yield format_event(row)
                 if len(rows) < BATCH_SIZE:
                     break
             while True:
@@ -159,7 +161,8 @@ async def stream_events(request: Request, device: Device, after: str = "0"):
                     return
                 if row["id"] > cursor:
                     cursor = row["id"]
-                    yield format_event(row)
+                    if row["expires_at"] is None or row["expires_at"] > time():
+                        yield format_event(row)
 
     return StreamingResponse(
         stream(), media_type="text/event-stream",

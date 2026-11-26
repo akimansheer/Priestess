@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 
 internal sealed interface StreamUpdate {
     data object Opened : StreamUpdate
-    data class Event(val id: Long?, val kind: String?) : StreamUpdate
+    data class Event(val id: Long?, val kind: String?, val data: String) : StreamUpdate
 }
 
 internal object PriestessEvents {
@@ -38,7 +38,7 @@ internal object PriestessEvents {
             }
 
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
-                trySendBlocking(StreamUpdate.Event(id?.toLongOrNull(), type))
+                trySendBlocking(StreamUpdate.Event(id?.toLongOrNull(), type, data))
             }
 
             override fun onClosed(eventSource: EventSource) {

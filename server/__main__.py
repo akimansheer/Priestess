@@ -15,6 +15,7 @@ from .deepseek import DEFAULT_CONTEXT_WINDOW, DEFAULT_PERSONA_VERSION, DeepSeek
 from .maintenance import DatabaseInUse, database_lock, maintenance_path, promote_device
 from .qq import QQSettings
 from .sherpa_asr import SherpaTranscriber
+from .synthesis import DEFAULT_TIMEOUT_SECONDS, fixed_synthesis
 from .voice import MAX_FRAMES, fixed_transcript
 from .webhook import WebhookSettings, is_loopback
 
@@ -112,6 +113,15 @@ def main() -> None:
         app_options["transcribe"] = asr
     elif voice_provider != "disabled":
         parser.error("voice.provider must be disabled, fixed or sherpa")
+    tts = config.get("tts", {})
+    tts_provider = tts.get("provider", "disabled")
+    if tts_provider == "fixed":
+        timeout = tts.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
+        if type(timeout) not in (int, float) or not 0 < timeout <= 60:
+            parser.error("tts.timeout_seconds must be greater than 0 and at most 60")
+        app_options.update(synthesize=fixed_synthesis, synthesis_timeout=timeout)
+    elif tts_provider != "disabled":
+        parser.error("tts.provider must be disabled or fixed")
     webhook = config.get("webhook", {})
     if webhook.get("enabled", False):
         if not is_loopback(config["server"]["host"]):

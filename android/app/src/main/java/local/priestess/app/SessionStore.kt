@@ -36,14 +36,24 @@ internal class SessionStore(context: Context) {
         val encrypted = cipher.iv + cipher.doFinal(session.credential.toByteArray(Charsets.UTF_8))
         if (!preferences.edit().putString("server", session.server)
                 .putString("credential", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                .remove("event_cursor").commit()
+                .remove("event_cursor").remove("audio_id").remove("audio_turn").remove("audio_expires").commit()
         ) throw IOException("Could not save device session")
     }
 
     fun loadCursor(): Long? = preferences.getLong("event_cursor", -1).takeIf { it >= 0 }
 
-    fun saveCursor(cursor: Long) {
-        if (!preferences.edit().putLong("event_cursor", cursor).commit()) {
+    fun loadClip(): PlaybackClip? {
+        val id = preferences.getLong("audio_id", 0)
+        val turn = preferences.getLong("audio_turn", 0)
+        val expires = preferences.getLong("audio_expires", 0)
+        return PlaybackClip(id, turn, expires).takeIf { id > 0 && turn > 0 && it.remainingMillis > 0 }
+    }
+
+    fun saveCursor(cursor: Long, clip: PlaybackClip? = null) {
+        val edit = preferences.edit().putLong("event_cursor", cursor)
+        if (clip != null) edit.putLong("audio_id", clip.synthesisId)
+            .putLong("audio_turn", clip.turnId).putLong("audio_expires", clip.expiresAt)
+        if (!edit.commit()) {
             throw IOException("Could not save event cursor")
         }
     }
