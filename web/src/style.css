@@ -67,10 +67,86 @@ li button {
 }
 
 .avatar-silhouette {
+  position: relative;
   width: 7rem;
   height: 8rem;
   margin: 0 auto 0.5rem;
   background:
     radial-gradient(ellipse 27% 28% at 50% 30%, #cfbfe4 97%, transparent),
     radial-gradient(ellipse 46% 42% at 50% 95%, #8c79a7 97%, transparent);
+}
+
+.avatar-eye, .avatar-mouth {
+  position: absolute;
+  color: #3b2d50;
+}
+
+.avatar-eye {
+  top: 28%;
+  left: 40%;
+  width: 5%;
+  height: 6%;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.avatar-eye:nth-child(2) { left: 55%; }
+
+.avatar-mouth {
+  top: 37%;
+  left: 45%;
+  width: 10%;
+  border-bottom: 2px solid;
+}
+
+[data-mood="happy"] .avatar-eye {
+  height: 5%;
+  border-top: 2px solid;
+  background: transparent;
+}
+
+[data-mood="happy"] .avatar-mouth {
+  top: 35%;
+  height: 6%;
+  border-radius: 0 0 50% 50%;
+}
+
+[data-mood="quiet"] .avatar-eye,
+[data-mood="tired"] .avatar-eye {
+  top: 31%;
+  height: 0;
+  width: 7%;
+  border-top: 2px solid;
+}
+
+[data-mood="quiet"] .avatar-mouth { width: 5%; left: 47.5%; }
+
+[data-mood="tired"] .avatar-eye:first-child { rotate: 12deg; }
+[data-mood="tired"] .avatar-eye:nth-child(2) { rotate: -12deg; }
+[data-mood="tired"] .avatar-mouth {
+  height: 5%;
+  width: 6%;
+  left: 47%;
+  border: 2px solid;
+  border-radius: 50%;
+}
+
+[data-mood][data-interaction="waiting"] .avatar-eye {
+  top: 28%;
+  width: 5%;
+  height: 6%;
+  border: 0;
+  border-radius: 50%;
+  rotate: none;
+  background: currentColor;
+}
+
+[data-interaction="waiting"] .avatar-mouth {
+  top: 38%;
+  left: 42.5%;
+  width: 15%;
+  height: 0;
+  border: 0;
+  border-bottom: 3px dotted;
+  border-radius: 0;
 }

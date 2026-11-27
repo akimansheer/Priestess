@@ -10,7 +10,7 @@ import java.net.URISyntaxException
 import java.util.Locale
 
 internal data class Session(val server: String, val credential: String)
-internal data class ChatMessage(val id: Long, val role: String, val text: String, val status: String)
+internal data class ChatMessage(val id: Long, val role: String, val text: String, val status: String, val source: String)
 internal data class VoiceTurn(val id: Long, val status: String, val messageId: Long?, val failure: String?)
 internal data class Snapshot(
     val conversationId: Long,
@@ -20,7 +20,7 @@ internal data class Snapshot(
     val avatarActionId: Long,
     val actionIds: List<Long>,
     val eventCursor: Long,
-    val resting: Boolean,
+    val roleState: RoleState,
 )
 
 internal class ApiFailure(val status: Int) : IOException()
@@ -72,16 +72,18 @@ internal class PriestessApi(private val server: String, private val credential: 
                 val row = messages.getJSONObject(index)
                 ChatMessage(
                     row.getLong("message_id"), row.getString("role"),
-                    row.getString("text"), row.getString("status"),
+                    row.getString("text"), row.getString("status"), row.optString("source"),
                 )
             },
             avatarVisible = history.getBoolean("avatar_visible"),
             avatarActionId = history.getLong("avatar_action_id"),
             actionIds = List(actions.length()) { index -> actions.getJSONObject(index).getLong("action_id") },
             eventCursor = history.getLong("event_cursor"),
-            resting = history.getJSONObject("role_state").getBoolean("resting"),
+            roleState = RoleState.fromJson(history.getJSONObject("role_state")),
         )
     }
+
+    fun roleState(): RoleState = RoleState.fromJson(json("/api/role-state"))
 
     fun acknowledge(actionId: Long): Boolean? {
         val result = json("/api/actions/$actionId/ack", JSONObject())

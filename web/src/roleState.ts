@@ -4,6 +4,7 @@ const moods = { calm: '平静', happy: '愉快', quiet: '安静', tired: '疲倦
 
 export interface RoleState {
   mood: keyof typeof moods
+  mood_until?: number | null
   timezone: string
   rest_start: string | null
   rest_end: string | null
@@ -12,6 +13,13 @@ export interface RoleState {
   local_time: string
   revision: number
   observed_at: number
+}
+
+export function showRoleExpression(element: HTMLElement, mood: RoleState['mood'], waiting = false): void {
+  element.dataset.mood = mood
+  if (waiting) element.dataset.interaction = 'waiting'
+  else delete element.dataset.interaction
+  element.setAttribute('aria-label', `${waiting ? '等待' : moods[mood]}表情`)
 }
 
 export function roleStateText(state: RoleState): string {

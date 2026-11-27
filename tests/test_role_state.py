@@ -28,7 +28,10 @@ def test_mood_deadline_is_persisted_and_renewable_across_midnight(session):
     with connect(db) as conn:
         for seconds, mood, tone in ((10799, "tired", "疲倦"), (10800, "calm", "平静")):
             at = start+timedelta(seconds=seconds)
-            assert read_role_state(conn, 1, moment=at)["mood"] == mood
+            state = read_role_state(conn, 1, moment=at)
+            assert state["mood"] == mood
+            assert state["mood_until"] == (int((start + timedelta(hours=3)).timestamp()) if mood == "tired" else None)
+            assert state["revision"] == 2
             assert f"休息中。语气{tone}" in dialogue_state(conn, chat, moment=at)
 
 

@@ -71,8 +71,11 @@ def read_role_state(conn: sqlite3.Connection, user_id: int, *, moment: datetime 
     start, end = (row["rest_start"], row["rest_end"]) if row["revision"] is not None else DEFAULT_REST
     observed = moment if moment is not None else utc_now()
     local = local_datetime(row["timezone"], observed)
+    until = row["mood_until"]
+    active = until is not None and observed.timestamp() < until
     return {
-        "mood": row["mood"] if row["mood_until"] and observed.timestamp() < row["mood_until"] else DEFAULT_MOOD,
+        "mood": row["mood"] if active else DEFAULT_MOOD,
+        "mood_until": until if active else None,
         "timezone": row["timezone"],
         "rest_start": clock_text(start),
         "rest_end": clock_text(end),

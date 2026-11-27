@@ -113,6 +113,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchMoodExpiry() }
+        }
+        lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 val chatReady = model.state.map { it.snapshot != null }.distinctUntilChanged()
                 combine(chatReady, WakeControl.state, notificationHit) { ready, wake, tapped ->
@@ -202,8 +205,11 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
         )
         if (snapshot != null) {
             val avatar = if (snapshot.avatarVisible) "登场" else "隐藏"
-            val activity = if (snapshot.resting) "休息中" else "活动中"
-            Text("角色$avatar · $activity", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val activity = if (snapshot.roleState.resting) "休息中" else "活动中"
+            Text("角色$avatar · ${snapshot.roleState.mood.label} · $activity",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (snapshot.avatarVisible) RoleExpression(snapshot.roleState.mood,
+                interactionExpression(state.voice.phase, state.playback.phase))
         }
         if (messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -299,6 +305,9 @@ private fun MessageBubble(message: ChatMessage) {
             containerColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         )) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (message.role == "assistant" && message.source == "proactive") {
+                    Text("主动搭话", style = MaterialTheme.typography.labelSmall)
+                }
                 Text(message.text, style = MaterialTheme.typography.bodyLarge)
                 if (own && message.status != "completed") {
                     Text(if (message.status == "failed") "回复失败" else "等待回复",

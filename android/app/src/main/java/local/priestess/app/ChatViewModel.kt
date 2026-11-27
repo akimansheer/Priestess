@@ -9,6 +9,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -450,6 +453,36 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    suspend fun watchMoodExpiry() {
+        state.map { it.snapshot?.roleState }.distinctUntilChanged().collectLatest { role ->
+            if (role == null || role.mood == Mood.CALM) return@collectLatest
+            val stored = session ?: return@collectLatest
+            delay(role.moodUntil?.let { (it * 1000 - role.observedAt).coerceAtLeast(250) } ?: 30_000)
+            while (session === stored) {
+                try {
+                    val refreshed = withContext(Dispatchers.IO) {
+                        PriestessApi(stored.server, stored.credential).roleState()
+                    }
+                    val replaced = syncLock.withLock {
+                        val current = state.value.snapshot ?: return@withLock false
+                        if (session !== stored || !refreshed.newerThan(current.roleState)) return@withLock false
+                        mutableState.update { it.copy(snapshot = current.copy(roleState = refreshed)) }
+                        true
+                    }
+                    if (replaced) break
+                } catch (error: IOException) {
+                    if (error is ApiFailure && error.status == 401) {
+                        revoke(stored)
+                        return@collectLatest
+                    }
+                } catch (_: JSONException) {
+                    // Keep displaying the last server-confirmed state.
+                }
+                delay(5_000)
+            }
+        }
+    }
+
     private suspend fun applyEvent(stored: Session, event: StreamUpdate.Event) = syncLock.withLock {
         val id = event.id ?: return@withLock
         if (session !== stored || id <= (cursor ?: -1)) return@withLock
@@ -488,7 +521,11 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             latest
         }
         if (replaceCursor || cursor == null) saveCursor(snapshot.eventCursor)
-        mutableState.update { it.copy(snapshot = snapshot) }
+        mutableState.update {
+            val previous = it.snapshot?.roleState
+            val role = if (previous != null && !snapshot.roleState.newerThan(previous)) previous else snapshot.roleState
+            it.copy(snapshot = snapshot.copy(roleState = role))
+        }
     }
 
     private suspend fun saveCursor(id: Long, clip: PlaybackClip? = null) {
