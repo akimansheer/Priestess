@@ -193,13 +193,21 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         showPlayback(PlaybackPhase.LOADING)
         playbackJob = viewModelScope.launch {
             try {
+                recordVoiceTiming("download_begin", clip.turnId)
                 val bytes = withContext(Dispatchers.IO) { PriestessApi(stored.server, stored.credential).downloadVoice(clip) }
+                recordVoiceTiming("download_end", clip.turnId)
                 WakeControl.microphone.withLock { }
                 if (clip.remainingMillis <= 0) {
                     expireClip()
                 } else {
-                    player.play(bytes, started = { showPlayback(PlaybackPhase.PLAYING) },
-                        finished = { showPlayback(PlaybackPhase.READY, it) })
+                    player.play(
+                        bytes,
+                        started = {
+                            recordVoiceTiming("playback_start", clip.turnId)
+                            showPlayback(PlaybackPhase.PLAYING)
+                        },
+                        finished = { showPlayback(PlaybackPhase.READY, it) },
+                    )
                 }
             } catch (error: ApiFailure) {
                 when (error.status) {
@@ -315,8 +323,12 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             val existing = pending.turnId
             showVoice(if (existing == null) VoicePhase.UPLOADING else VoicePhase.TRANSCRIBING)
             var turn = withContext(Dispatchers.IO) {
-                if (existing == null) api.uploadVoice(pending.conversationId, pending.recordingId, checkNotNull(pending.wav))
-                else api.voiceStatus(existing)
+                if (existing == null) {
+                    recordVoiceTiming("upload_begin")
+                    api.uploadVoice(pending.conversationId, pending.recordingId, checkNotNull(pending.wav)).also {
+                        recordVoiceTiming("upload_end", it.id)
+                    }
+                } else api.voiceStatus(existing)
             }
             pending.turnId = turn.id
             pending.wav = null

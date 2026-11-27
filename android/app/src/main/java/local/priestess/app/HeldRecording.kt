@@ -20,7 +20,7 @@ internal class HeldRecording(val automatic: Boolean = false) {
     val isHeld: Boolean get() = !released.isCompleted
 
     fun finish() {
-        released.complete(Unit)
+        if (released.complete(Unit)) recordVoiceTiming("capture_end")
     }
 
     @SuppressLint("MissingPermission") // The Activity checks permission for each gesture; the caller handles revocation.
@@ -51,6 +51,7 @@ internal class HeldRecording(val automatic: Boolean = false) {
                 frames += read
                 if (read == 0) delay(10)
             }
+            if (automatic && isHeld) recordVoiceTiming("capture_end")
         } finally {
             try {
                 if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
