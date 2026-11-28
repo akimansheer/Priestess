@@ -70,8 +70,9 @@ class VoiceReplyPlaybackTest {
             compose.onNodeWithText("重播语音").performClick()
             waitFor("正在播报")
             shell("input keyevent KEYCODE_HOME")
-            compose.waitUntil(timeoutMillis = 8_000) { !visible("实时同步已连接") }
+            compose.waitUntil(timeoutMillis = 8_000) { !WakeControl.visible }
             shell(openApp)
+            compose.waitUntil(timeoutMillis = 8_000) { WakeControl.visible }
             waitFor("实时同步已连接")
             waitFor("重播语音")
             assertFalse(visible("正在播报"))
