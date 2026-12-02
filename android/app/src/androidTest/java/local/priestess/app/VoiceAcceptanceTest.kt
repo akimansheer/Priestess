@@ -57,7 +57,8 @@ class VoiceAcceptanceTest {
                 checkLock(context.getSystemService(NotificationManager::class.java))
                 return
             }
-            for (group in listOf("short", "long")) {
+            val groups = args.getString("voiceAcceptanceGroup")?.let { listOf(it) } ?: listOf("short", "long")
+            for (group in groups) {
                 configure(group)
                 repeat(rounds) { index ->
                     val sample = when {
@@ -95,7 +96,7 @@ class VoiceAcceptanceTest {
         val before = userMessages()
         shell("input keyevent KEYCODE_HOME")
         await { !WakeControl.visible }
-        mark("wake-background", "short-02")
+        mark("wake-background", "short-01")
         play("wake")
         val notifications = context.getSystemService(NotificationManager::class.java)
         await { notifications.activeNotifications.any { it.id == 21 } }
@@ -106,7 +107,9 @@ class VoiceAcceptanceTest {
         waitFor("已听到唤醒词，等待通知确认")
         entry.send()
         waitFor("已唤醒，正在录音，最多 6 秒")
-        play("short-02")
+        // Allow the wake recorder to release the microphone and the command recorder to settle.
+        SystemClock.sleep(650)
+        play("short-01")
         compose.onNodeWithText("结束并发送").performClick()
         firstPlayback()
         await { WakeControl.state.value.capturing }
@@ -161,18 +164,34 @@ class VoiceAcceptanceTest {
         mark("wake-lock", "none")
         shell("input keyevent KEYCODE_HOME")
         shell("input keyevent KEYCODE_SLEEP")
-        await(25_000) { !power.isInteractive && keyguard.isKeyguardLocked }
-        play("wake")
-        await { notifications.activeNotifications.any { it.id == 21 } }
-        assertFalse(WakeControl.state.value.voiceBusy)
+        try {
+            await(25_000) { !power.isInteractive && keyguard.isKeyguardLocked }
+            repeat(5) { index ->
+                SystemClock.sleep(3000)
+                assertLockedAndIdle(power, keyguard)
+                await { WakeControl.state.value.capturing }
+                mark("wake-lock-trial-${index + 1}", "wake")
+                play("wake")
+                await { notifications.activeNotifications.any { it.id == 21 } }
+                assertLockedAndIdle(power, keyguard)
+                mark("wake-lock-notified-${index + 1}", "none")
+                await(23_000) {
+                    WakeControl.state.value.hit == null && WakeControl.state.value.capturing &&
+                        notifications.activeNotifications.none { it.id == 21 }
+                }
+                assertLockedAndIdle(power, keyguard)
+                mark("wake-lock-expired-${index + 1}", "none")
+            }
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+        }
+        assertEquals(before, userMessages())
+    }
+
+    private fun assertLockedAndIdle(power: PowerManager, keyguard: KeyguardManager) {
+        check(keyguard.isKeyguardLocked) { "Keyguard was not active" }
         assertFalse(power.isInteractive)
-        assertEquals(before, userMessages())
-        mark("wake-lock-notified", "none")
-        await { power.isInteractive && keyguard.isKeyguardLocked }
-        await(25_000) { WakeControl.state.value.hit == null && WakeControl.state.value.capturing }
         assertFalse(WakeControl.state.value.voiceBusy)
-        assertEquals(before, userMessages())
-        mark("wake-lock-expired", "none")
     }
 
     private fun wake() {

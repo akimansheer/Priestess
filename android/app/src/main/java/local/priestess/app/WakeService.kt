@@ -124,12 +124,7 @@ class WakeService : Service() {
                         delay(50)
                         continue
                     }
-                    val hit = WakeControl.microphone.withLock { capture(spotter) }
-                    if (hit) withContext(Dispatchers.Main.immediate) {
-                        val background = !WakeControl.visible || getSystemService(KeyguardManager::class.java).isKeyguardLocked
-                        Log.i("PriestessWake", "Local match background=$background")
-                        if (!background || canNotify()) WakeControl.detected(background)
-                    }
+                    WakeControl.microphone.withLock { capture(spotter) }
                 }
             } finally {
                 spotter.release()
@@ -150,8 +145,8 @@ class WakeService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun capture(spotter: KeywordSpotter): Boolean {
-        if (!WakeControl.state.value.canListen) return false
+    private suspend fun capture(spotter: KeywordSpotter) {
+        if (!WakeControl.state.value.canListen) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("Microphone permission lost")
         }
@@ -159,45 +154,73 @@ class WakeService : Service() {
         val format = AudioFormat.ENCODING_PCM_16BIT
         val minimum = AudioRecord.getMinBufferSize(WAKE_SAMPLE_RATE, channels, format)
         if (minimum <= 0) throw IOException("Wake PCM format unavailable")
+        val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, WAKE_SAMPLE_RATE,
+            channels, format, maxOf(4096, minimum))
+        try {
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) throw IOException("Wake recorder did not initialize")
+            recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                throw IOException("Wake recorder did not start")
+            }
+            val pcm = ShortArray(640)
+            while (WakeControl.state.value.canListen && scope.isActive) {
+                withContext(Dispatchers.Main.immediate) { WakeControl.capturing(true) }
+                if (!listenForKeyword(spotter, recorder, pcm)) break
+                withContext(Dispatchers.Main.immediate) {
+                    WakeControl.capturing(false)
+                    val background = !WakeControl.visible || getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                    Log.i("PriestessWake", "Local match background=$background")
+                    if (!background || canNotify()) WakeControl.detected(background)
+                }
+                // Preserve the microphone session on a locked device. Discard pending frames
+                // instead of recognizing another keyword or using them in a command recording.
+                while (WakeControl.state.value.hit?.needsTap == true && scope.isActive) {
+                    readWakeFrames(recorder, pcm)
+                    withContext(Dispatchers.Main.immediate) { WakeControl.expireBackgroundHit() }
+                    delay(20)
+                }
+            }
+        } finally {
+            try {
+                recorder.release()
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+                    WakeControl.capturing(false)
+                }
+            }
+        }
+    }
+
+    private suspend fun listenForKeyword(spotter: KeywordSpotter, recorder: AudioRecord, pcm: ShortArray): Boolean {
         val stream = spotter.createStream()
         try {
-            val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, WAKE_SAMPLE_RATE,
-                channels, format, maxOf(4096, minimum))
-            try {
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) throw IOException("Wake recorder did not initialize")
-                recorder.startRecording()
-                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                    throw IOException("Wake recorder did not start")
+            while (WakeControl.state.value.canListen && scope.isActive) {
+                val count = readWakeFrames(recorder, pcm)
+                if (count == 0) {
+                    delay(10)
+                    continue
                 }
-                withContext(Dispatchers.Main.immediate) { WakeControl.capturing(true) }
-                val pcm = ShortArray(640)
-                while (WakeControl.state.value.canListen && scope.isActive) {
-                    val count = recorder.read(pcm, 0, pcm.size, AudioRecord.READ_NON_BLOCKING)
-                    if (count < 0) throw IOException("Wake microphone read failed")
-                    if (count > 0) {
-                        listenedFrames += count
-                        if (listenedFrames >= nextReport) {
-                            Log.i("PriestessWake", "Effective listening seconds=${listenedFrames / WAKE_SAMPLE_RATE}")
-                            nextReport += WAKE_SAMPLE_RATE * 60L
-                        }
-                        stream.acceptWaveform(FloatArray(count) { pcm[it] / 32768f }, WAKE_SAMPLE_RATE)
-                        while (spotter.isReady(stream)) {
-                            spotter.decode(stream)
-                            if (spotter.getResult(stream).keyword.isNotEmpty()) return true
-                        }
-                    } else delay(10)
+                listenedFrames += count
+                if (listenedFrames >= nextReport) {
+                    Log.i("PriestessWake", "Effective listening seconds=${listenedFrames / WAKE_SAMPLE_RATE}")
+                    nextReport += WAKE_SAMPLE_RATE * 60L
                 }
-            } finally {
-                recorder.release()
+                stream.acceptWaveform(FloatArray(count) { pcm[it] / 32768f }, WAKE_SAMPLE_RATE)
+                while (spotter.isReady(stream)) {
+                    spotter.decode(stream)
+                    if (spotter.getResult(stream).keyword.isNotEmpty()) return true
+                }
             }
         } finally {
             stream.release()
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
-                WakeControl.capturing(false)
-            }
         }
         return false
     }
+
+    private fun readWakeFrames(recorder: AudioRecord, pcm: ShortArray): Int =
+        recorder.read(pcm, 0, pcm.size, AudioRecord.READ_NON_BLOCKING).also {
+            if (it < 0) throw IOException("Wake microphone read failed")
+        }
 
     override fun onDestroy() {
         scope.cancel()
