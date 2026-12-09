@@ -1,5 +1,6 @@
 import { ApiError } from './api'
 import { roleStateText, showRoleExpression, type RoleState } from './roleState'
+import { retryRoleArtwork } from './roleArtwork'
 
 interface Submission {
   conversation_id: number
@@ -55,7 +56,6 @@ export async function openChat(
   const expression = document.querySelector<HTMLElement>('#role-expression')!
   const roleStatus = document.querySelector<HTMLParagraphElement>('#role-state')!
   roleStatus.textContent = ''
-  showRoleExpression(expression, 'calm')
   const { conversation_id } = await api<{ conversation_id: number }>(
     '/api/conversations/default', { method: 'POST' },
   )
@@ -107,9 +107,9 @@ export async function openChat(
       lastApplied = action.action_id
       avatar.getAnimations().forEach(animation => animation.cancel())
       avatar.hidden = !result.avatar_visible
-      if (!avatar.hidden) {
+      if (!avatar.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         avatar.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1 }], {
-          duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450,
+          duration: 450,
         })
       }
     }).catch(() => refreshFromEvents())
@@ -120,11 +120,11 @@ export async function openChat(
     const { messages, event_cursor, avatar_visible, avatar_action_id, actions, role_state } = await api<Snapshot>(
       `/api/conversations/${conversation_id}/history`, { signal: AbortSignal.timeout(8000) },
     )
-    showRoleState(role_state)
     if (chatId !== activeChat || requestId !== revision) return event_cursor
     waitingForReply = messages.some(message =>
       message.role === 'user' && (message.status === 'pending' || message.status === 'running'),
     )
+    showRoleState(role_state)
     renderExpression()
     if (avatar_action_id >= lastApplied) {
       lastApplied = avatar_action_id
@@ -135,6 +135,7 @@ export async function openChat(
     for (const message of messages) {
       const row = document.createElement('li')
       row.dataset.messageId = String(message.message_id)
+      row.dataset.role = message.role
       if (message.reply_to_message_id !== null) {
         row.dataset.replyTo = String(message.reply_to_message_id)
       }
@@ -212,6 +213,7 @@ export async function openChat(
       if (source !== stream) return
       clearTimeout(recoveryTimer)
       syncStatus.textContent = '实时同步已连接'
+      retryRoleArtwork(expression)
     }
     source.onerror = () => {
       if (source !== stream) return
@@ -281,7 +283,6 @@ export async function openChat(
   if (pending) input.value = pending.text
   input.readOnly = Boolean(pending)
   send.textContent = pending ? '重试发送' : '发送'
-  chat.hidden = false
 
   refresh.onclick = async () => {
     try {
@@ -344,4 +345,5 @@ export async function openChat(
     }
   }
   await recover()
+  if (chatId === activeChat && !lifecycle.signal.aborted) chat.hidden = false
 }

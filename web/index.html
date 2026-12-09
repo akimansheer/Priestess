@@ -7,8 +7,10 @@
   </head>
   <body>
     <main aria-labelledby="title">
-      <h1 id="title">Priestess</h1>
-      <p id="status" role="status">正在检查主机连接…</p>
+      <header class="site-header">
+        <h1 id="title">Priestess</h1>
+        <p id="status" role="status">正在检查主机连接…</p>
+      </header>
       <section id="account" aria-label="设备配对" hidden>
         <form id="enroll" hidden>
           <h2 id="enroll-title"></h2>
@@ -17,110 +19,131 @@
           <input id="code" name="code" required autocomplete="off" spellcheck="false" />
           <button type="submit">确认</button>
         </form>
-        <p id="current-device" hidden></p>
-        <figure id="avatar" aria-label="Priestess" hidden>
-          <div class="avatar-silhouette" id="role-expression" role="img" aria-label="平静表情">
-            <span class="avatar-eye"></span><span class="avatar-eye"></span><span class="avatar-mouth"></span>
+        <div class="account-bar">
+          <p id="current-device" hidden></p>
+          <button id="open-management" type="button" aria-controls="management-drawer"
+            aria-haspopup="dialog" aria-expanded="false" hidden>管理</button>
+        </div>
+        <div class="workspace">
+          <section class="role-panel" aria-label="角色">
+            <figure id="avatar" aria-label="Priestess" hidden>
+              <div class="avatar-silhouette" id="role-expression" role="img" aria-label="平静表情">
+                <span class="avatar-eye"></span><span class="avatar-eye"></span><span class="avatar-mouth"></span>
+              </div>
+              <figcaption>Priestess</figcaption>
+            </figure>
+            <p id="role-state"></p>
+          </section>
+          <div class="conversation">
+            <section id="chat" aria-labelledby="chat-title" hidden>
+              <header class="chat-header">
+                <div>
+                  <h2 id="chat-title">私人会话</h2>
+                  <p id="sync-status" role="status">正在连接同步…</p>
+                </div>
+                <button id="refresh-history" type="button">刷新记录</button>
+              </header>
+              <ol id="history" aria-live="polite"></ol>
+              <form id="message-form">
+                <label>消息 <textarea id="message-text" required maxlength="8000"></textarea></label>
+                <button id="send-message" type="submit">发送</button>
+              </form>
+              <p id="message-feedback" role="status"></p>
+            </section>
+            <details id="diary-panel" hidden>
+              <summary>私人日记</summary>
+              <button id="refresh-diaries" type="button">刷新日记</button>
+              <button id="queue-diary" type="button" hidden>生成上一日的日记</button>
+              <p id="diary-feedback" role="status"></p>
+              <ul id="diaries"></ul>
+            </details>
           </div>
-          <figcaption>Priestess</figcaption>
-        </figure>
-        <section id="chat" aria-labelledby="chat-title" hidden>
-          <h2 id="chat-title">私人会话</h2>
-          <p id="role-state"></p>
-          <p id="sync-status" role="status">正在连接同步…</p>
-          <button id="refresh-history" type="button">刷新记录</button>
-          <ol id="history" aria-live="polite"></ol>
-          <form id="message-form">
-            <label>消息 <textarea id="message-text" required maxlength="8000"></textarea></label>
-            <button id="send-message" type="submit">发送</button>
-          </form>
-          <p id="message-feedback" role="status"></p>
-        </section>
-        <details id="diary-panel" hidden>
-          <summary>私人日记</summary>
-          <button id="refresh-diaries" type="button">刷新日记</button>
-          <button id="queue-diary" type="button" hidden>生成上一日的日记</button>
-          <p id="diary-feedback" role="status"></p>
-          <ul id="diaries"></ul>
-        </details>
-        <section id="management" aria-labelledby="devices-title" hidden>
-          <h2 id="devices-title">设备管理</h2>
-          <button id="issue-code" type="button">生成配对码</button>
-          <p id="pair-code" aria-live="polite"></p>
-          <ul id="devices"></ul>
-          <div id="action-results" aria-live="polite"></div>
-          <details>
-            <summary>主动搭话设置</summary>
-            <form id="proactive-settings">
-              <label>允许主动搭话 <input name="enabled" type="checkbox" /></label>
-              <label>目标网页终端 <select name="target_device_id"></select></label>
-              <label>静默开始 <input name="quiet_start" type="time" /></label>
-              <label>静默结束 <input name="quiet_end" type="time" /></label>
-              <p>静默时段使用你的时区。两项留空可关闭静默时段。</p>
-              <label>每日上限 <input name="daily_limit" type="number" min="1" max="12" required /></label>
-              <label>冷却分钟数 <input name="cooldown_minutes" type="number" min="15" max="1440" required /></label>
-              <button type="submit">保存主动搭话设置</button>
-            </form>
-            <h3>到期便条</h3>
-            <form id="proactive-note">
-              <label>便条内容 <textarea name="body" maxlength="300" required></textarea></label>
-              <label>多少分钟后到期 <input name="due_in_minutes" type="number" min="0" max="10080" value="0" required /></label>
-              <button type="submit">保存便条</button>
-            </form>
-            <button id="refresh-proactive-notes" type="button">刷新便条</button>
-            <p id="proactive-feedback" role="status"></p>
-            <ul id="proactive-notes"></ul>
-          </details>
-          <section aria-labelledby="role-settings-title">
-            <h2 id="role-settings-title">角色状态与作息</h2>
-            <form id="role-settings">
-              <label>心情（保存后持续两小时）
-                <select name="mood">
-                  <option value="calm">平静</option>
-                  <option value="happy">愉快</option>
-                  <option value="quiet">安静</option>
-                  <option value="tired">疲倦</option>
-                </select>
-              </label>
-              <label>IANA 时区 <input name="timezone" placeholder="Asia/Shanghai" maxlength="100" required /></label>
-              <label>休息开始 <input name="rest_start" type="time" /></label>
-              <label>休息结束 <input name="rest_end" type="time" /></label>
-              <p>将两项时间留空可关闭作息。</p>
-              <button type="submit">保存角色状态</button>
-            </form>
-            <p id="role-settings-feedback" role="status"></p>
+        </div>
+        <dialog id="management-drawer" aria-labelledby="management-title">
+          <header class="drawer-header">
+            <h2 id="management-title">管理</h2>
+            <form method="dialog"><button type="submit" autofocus>关闭</button></form>
+          </header>
+          <p id="management-feedback" role="status"></p>
+          <section id="management" aria-labelledby="devices-title">
+            <h2 id="devices-title">设备管理</h2>
+            <button id="issue-code" type="button">生成配对码</button>
+            <p id="pair-code" aria-live="polite"></p>
+            <ul id="devices"></ul>
+            <div id="action-results" aria-live="polite"></div>
+            <details>
+              <summary>主动搭话设置</summary>
+              <form id="proactive-settings">
+                <label>允许主动搭话 <input name="enabled" type="checkbox" /></label>
+                <label>目标网页终端 <select name="target_device_id"></select></label>
+                <label>静默开始 <input name="quiet_start" type="time" /></label>
+                <label>静默结束 <input name="quiet_end" type="time" /></label>
+                <p>静默时段使用你的时区。两项留空可关闭静默时段。</p>
+                <label>每日上限 <input name="daily_limit" type="number" min="1" max="12" required /></label>
+                <label>冷却分钟数 <input name="cooldown_minutes" type="number" min="15" max="1440" required /></label>
+                <button type="submit">保存主动搭话设置</button>
+              </form>
+              <h3>到期便条</h3>
+              <form id="proactive-note">
+                <label>便条内容 <textarea name="body" maxlength="300" required></textarea></label>
+                <label>多少分钟后到期 <input name="due_in_minutes" type="number" min="0" max="10080" value="0" required /></label>
+                <button type="submit">保存便条</button>
+              </form>
+              <button id="refresh-proactive-notes" type="button">刷新便条</button>
+              <p id="proactive-feedback" role="status"></p>
+              <ul id="proactive-notes"></ul>
+            </details>
+            <section aria-labelledby="role-settings-title">
+              <h2 id="role-settings-title">角色状态与作息</h2>
+              <form id="role-settings">
+                <label>心情（保存后持续两小时）
+                  <select name="mood">
+                    <option value="calm">平静</option>
+                    <option value="happy">愉快</option>
+                    <option value="quiet">安静</option>
+                    <option value="tired">疲倦</option>
+                  </select>
+                </label>
+                <label>IANA 时区 <input name="timezone" placeholder="Asia/Shanghai" maxlength="100" required /></label>
+                <label>休息开始 <input name="rest_start" type="time" /></label>
+                <label>休息结束 <input name="rest_end" type="time" /></label>
+                <p>将两项时间留空可关闭作息。</p>
+                <button type="submit">保存角色状态</button>
+              </form>
+              <p id="role-settings-feedback" role="status"></p>
+            </section>
+            <h2 id="channels-title">渠道绑定</h2>
+            <label for="binding-channel">渠道</label>
+            <select id="binding-channel">
+              <option value="qq">QQ</option>
+              <option value="wechat">微信</option>
+              <option value="webhook">测试渠道</option>
+            </select>
+            <button id="issue-channel-code" type="button">生成渠道绑定码</button>
+            <p id="channel-code" role="status"></p>
+            <button id="refresh-channel-bindings" type="button">刷新渠道记录</button>
+            <ul id="channel-bindings" aria-labelledby="channels-title"></ul>
+            <h3 id="unknown-deliveries-title">待确认投递</h3>
+            <ul id="unknown-deliveries" aria-labelledby="unknown-deliveries-title"></ul>
+            <section aria-labelledby="memory-title">
+              <h2 id="memory-title">偏好与记忆</h2>
+              <form id="memory-form">
+                <label>类型
+                  <select name="kind">
+                    <option value="nickname">称呼</option>
+                    <option value="distance">对话距离</option>
+                    <option value="agreement">约定</option>
+                    <option value="memory">记忆</option>
+                  </select>
+                </label>
+                <label>内容 <textarea name="body" required maxlength="24"></textarea></label>
+                <button type="submit">保存</button>
+              </form>
+              <button id="refresh-memories" type="button">刷新偏好与记忆</button>
+              <ul id="memories"></ul>
+            </section>
           </section>
-          <h2 id="channels-title">渠道绑定</h2>
-          <label for="binding-channel">渠道</label>
-          <select id="binding-channel">
-            <option value="qq">QQ</option>
-            <option value="wechat">微信</option>
-            <option value="webhook">测试渠道</option>
-          </select>
-          <button id="issue-channel-code" type="button">生成渠道绑定码</button>
-          <p id="channel-code" role="status"></p>
-          <button id="refresh-channel-bindings" type="button">刷新渠道记录</button>
-          <ul id="channel-bindings" aria-labelledby="channels-title"></ul>
-          <h3 id="unknown-deliveries-title">待确认投递</h3>
-          <ul id="unknown-deliveries" aria-labelledby="unknown-deliveries-title"></ul>
-          <section aria-labelledby="memory-title">
-            <h2 id="memory-title">偏好与记忆</h2>
-            <form id="memory-form">
-              <label>类型
-                <select name="kind">
-                  <option value="nickname">称呼</option>
-                  <option value="distance">对话距离</option>
-                  <option value="agreement">约定</option>
-                  <option value="memory">记忆</option>
-                </select>
-              </label>
-              <label>内容 <textarea name="body" required maxlength="24"></textarea></label>
-              <button type="submit">保存</button>
-            </form>
-            <button id="refresh-memories" type="button">刷新偏好与记忆</button>
-            <ul id="memories"></ul>
-          </section>
-        </section>
+        </dialog>
         <p id="feedback" role="status"></p>
       </section>
     </main>

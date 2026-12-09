@@ -1,12 +1,16 @@
 {
   "devDependencies": {
+    "pixelmatch": "7.1.0",
+    "playwright-core": "1.65.2",
+    "pngjs": "7.0.0",
     "typescript": "7.0.2",
     "vite": "8.3.8"
   },
   "name": "priestess-web",
   "scripts": {
     "build": "node ../tools/verify-role-assets.mjs && tsc --noEmit && vite build",
-    "build:role-assets": "node ../tools/verify-role-assets.mjs --require-assets && tsc --noEmit && vite build"
+    "build:role-assets": "node ../tools/verify-role-assets.mjs --require-assets && tsc --noEmit && vite build",
+    "test:visual": "node checks/visual.mjs"
   },
   "private": true
 }

@@ -1,4 +1,5 @@
 import { api } from './api'
+import { showRoleArtwork } from './roleArtwork'
 
 const moods = { calm: '平静', happy: '愉快', quiet: '安静', tired: '疲倦' }
 
@@ -20,6 +21,7 @@ export function showRoleExpression(element: HTMLElement, mood: RoleState['mood']
   if (waiting) element.dataset.interaction = 'waiting'
   else delete element.dataset.interaction
   element.setAttribute('aria-label', `${waiting ? '等待' : moods[mood]}表情`)
+  void showRoleArtwork(element, `${mood}.${waiting ? 'waiting' : 'idle'}`)
 }
 
 export function roleStateText(state: RoleState): string {

@@ -11,7 +11,9 @@ const status = document.querySelector<HTMLParagraphElement>('#status')!
 const account = document.querySelector<HTMLElement>('#account')!
 const form = document.querySelector<HTMLFormElement>('#enroll')!
 const current = document.querySelector<HTMLParagraphElement>('#current-device')!
-const management = document.querySelector<HTMLElement>('#management')!
+const management = document.querySelector<HTMLDialogElement>('#management-drawer')!
+const openManagement = document.querySelector<HTMLButtonElement>('#open-management')!
+const managementFeedback = document.querySelector<HTMLParagraphElement>('#management-feedback')!
 const feedback = document.querySelector<HTMLParagraphElement>('#feedback')!
 const list = document.querySelector<HTMLUListElement>('#devices')!
 
@@ -48,11 +50,26 @@ interface Device {
 
 async function run(action: () => Promise<void>): Promise<void> {
   feedback.textContent = ''
+  managementFeedback.textContent = ''
   try {
     await action()
   } catch (error) {
-    feedback.textContent = error instanceof Error ? error.message : '操作失败，请重试'
+    const target = management.open ? managementFeedback : feedback
+    target.textContent = error instanceof Error ? error.message : '操作失败，请重试'
   }
+}
+
+openManagement.addEventListener('click', () => {
+  management.showModal()
+  openManagement.setAttribute('aria-expanded', 'true')
+})
+management.addEventListener('close', () => {
+  openManagement.setAttribute('aria-expanded', String(management.open))
+})
+
+function setManagementAccess(isAdmin: boolean): void {
+  openManagement.hidden = !isAdmin
+  if (!isAdmin && management.open) management.close()
 }
 
 async function renderDevices(device: Device): Promise<void> {
@@ -97,7 +114,7 @@ async function renderAccount(): Promise<void> {
     document.querySelector('#code-label')!.textContent = setup.required ? '主机启动日志中的引导凭据' : '配对码'
     form.hidden = false
     current.hidden = true
-    management.hidden = true
+    setManagementAccess(false)
     document.querySelector<HTMLElement>('#chat')!.hidden = true
     document.querySelector<HTMLElement>('#avatar')!.hidden = true
     document.querySelector<HTMLElement>('#diary-panel')!.hidden = true
@@ -108,7 +125,7 @@ async function renderAccount(): Promise<void> {
   form.hidden = true
   current.hidden = false
   current.textContent = `当前设备：${device.name}`
-  management.hidden = !device.is_admin
+  setManagementAccess(device.is_admin)
   if (device.is_admin) {
     await renderDevices(device)
     await run(() => renderChannels(run))
