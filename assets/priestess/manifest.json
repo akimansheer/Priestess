@@ -1,0 +1,368 @@
+{
+  "schemaVersion": 1,
+  "assetVersion": "1.0.0",
+  "role": "priestess",
+  "canvas": {
+    "width": 1024,
+    "height": 1536,
+    "density": 2
+  },
+  "layerOrder": [
+    "base",
+    "eyes",
+    "mouth",
+    "brow",
+    "effect"
+  ],
+  "anchors": {
+    "origin": [
+      0,
+      0
+    ],
+    "eyeLine": [
+      510,
+      137
+    ],
+    "mouth": [
+      512,
+      179
+    ],
+    "feet": [
+      516,
+      1506
+    ]
+  },
+  "fallback": "fallback",
+  "assets": {
+    "base.shared": {
+      "webp": {
+        "path": "base.shared.webp",
+        "sha256": "4f1cddc14e1873f446290d8c390bce76b5154ff64b51bb2a7d4db026c2fa2f25"
+      },
+      "png": {
+        "path": "base.shared.png",
+        "sha256": "2cb3d6503f3a62929e9cd9855babe44916b0f05a330775b41dc350b7b53b886d"
+      }
+    },
+    "brow.calm": {
+      "webp": {
+        "path": "brow.calm.webp",
+        "sha256": "d09b18b781e9f230bc0a621bfce03193b298ed535fa5fe471f1cbd26d83a0f6c"
+      },
+      "png": {
+        "path": "brow.calm.png",
+        "sha256": "69935911f3dae36fabc7612295000d0f09c260d605f8d2476e922e116eb2af95"
+      }
+    },
+    "brow.happy": {
+      "webp": {
+        "path": "brow.happy.webp",
+        "sha256": "2cd8bb642cfd01de448fd57bea1667ee3bc39cac37271724bfc0b9ce34897244"
+      },
+      "png": {
+        "path": "brow.happy.png",
+        "sha256": "1161fa6a9f6239609b341cbfc991af08369e5110e9b43d3197fcb400aa4becdd"
+      }
+    },
+    "brow.quiet": {
+      "webp": {
+        "path": "brow.quiet.webp",
+        "sha256": "93836949d190758dea61a374812f48f68bc4b8092fbec971dd757ab3c6a9bfb1"
+      },
+      "png": {
+        "path": "brow.quiet.png",
+        "sha256": "818715203bbcc89cb7892f5240280b8c1bba51574deedd621d255e7d803e9827"
+      }
+    },
+    "brow.tired": {
+      "webp": {
+        "path": "brow.tired.webp",
+        "sha256": "3c089e1e4610b0a5aa6b41f7f85caf5a52308456547204727d6a3ef88c155e00"
+      },
+      "png": {
+        "path": "brow.tired.png",
+        "sha256": "af644cf65bb6e1dc9ee3b7936e2e61b90827cb46e2cd55edbb895c4ebfdbd320"
+      }
+    },
+    "effect.recording": {
+      "webp": {
+        "path": "effect.recording.webp",
+        "sha256": "20699de1a9a3aa4e14c9b73c10d765c2179f0298c007f58b6812ffead73e52e4"
+      },
+      "png": {
+        "path": "effect.recording.png",
+        "sha256": "fef9c08605d2aeb02c5e45a2740df219e0281d6d5820163d7036006db1149e8b"
+      }
+    },
+    "effect.waiting": {
+      "webp": {
+        "path": "effect.waiting.webp",
+        "sha256": "11865008f89cd8c4eafe466d54f303c6a54c3bfb802ba608fca293777fa08684"
+      },
+      "png": {
+        "path": "effect.waiting.png",
+        "sha256": "718adeb225d7c044bc0f687b28d90e1a78b200fcd38ad5828d61aee4c3767b03"
+      }
+    },
+    "eyes.calm": {
+      "webp": {
+        "path": "eyes.calm.webp",
+        "sha256": "39e18654da172ca2dbb04e41ac1b5a9b75c0f6237d95c33143b2aff39d5720cd"
+      },
+      "png": {
+        "path": "eyes.calm.png",
+        "sha256": "524eb436f7f879e34cc4269a5383465941c663bfa7be5a0b3a25a431efce2a2d"
+      }
+    },
+    "eyes.happy": {
+      "webp": {
+        "path": "eyes.happy.webp",
+        "sha256": "36aaadcecd77404930a671039b45c1fa11804164d6993742434db330d761abe1"
+      },
+      "png": {
+        "path": "eyes.happy.png",
+        "sha256": "73e3d57f83633d187580b201af886728e879b232ceb0c75a3bf020d7d7494324"
+      }
+    },
+    "eyes.quiet": {
+      "webp": {
+        "path": "eyes.quiet.webp",
+        "sha256": "367c26f480790745281c732aa3d4239919cb6901607ae18e88c5e232257f1470"
+      },
+      "png": {
+        "path": "eyes.quiet.png",
+        "sha256": "e9620984ce09aaaf103ccc694164fcb89c41295be808793e28f7ff962806d652"
+      }
+    },
+    "eyes.tired": {
+      "webp": {
+        "path": "eyes.tired.webp",
+        "sha256": "064a3b107bdcf6b3e35353236c7c303edb6717acb9fe499da2ba2b9b861f307b"
+      },
+      "png": {
+        "path": "eyes.tired.png",
+        "sha256": "bea3dc1a7a595dde0b3193d5df81018acd598786a57a23c27e7029ff6ad89be1"
+      }
+    },
+    "fallback": {
+      "webp": {
+        "path": "fallback.webp",
+        "sha256": "f0a10da408736e1923eef4dd97f5ef77e21267bbb722c6c9498a6346560f635b"
+      },
+      "png": {
+        "path": "fallback.png",
+        "sha256": "b7f0f80960ad1a31dc4d979f54b8a0c81572f07bf6f72ac0eff86ec29216cacf"
+      }
+    },
+    "mouth.calm": {
+      "webp": {
+        "path": "mouth.calm.webp",
+        "sha256": "2445575401a05c8749a084d26d459ad977fe7ff92760ec2418bf613368d1e048"
+      },
+      "png": {
+        "path": "mouth.calm.png",
+        "sha256": "db78c25bbbd14c590838f35a740dd0fcf45c6d41e05c2bb392cffc026deb2201"
+      }
+    },
+    "mouth.calm.speaking": {
+      "webp": {
+        "path": "mouth.calm.speaking.webp",
+        "sha256": "8204cef2acc1bc09666f5bb9e08bdefd39de9bb8f42b0ab9063d7ceb5f6f76c9"
+      },
+      "png": {
+        "path": "mouth.calm.speaking.png",
+        "sha256": "83e0cbaac0448451d284795d1fb4d6fa0b273c8d9fad9c85fb385ae0f72df114"
+      }
+    },
+    "mouth.happy": {
+      "webp": {
+        "path": "mouth.happy.webp",
+        "sha256": "9eaa4fc8d61ed22153fc4234aa900fa03d25730ae5cc8242ab2bd37262257d6c"
+      },
+      "png": {
+        "path": "mouth.happy.png",
+        "sha256": "79c24cb5f6df119b066a9e1e3e5905aed3540f1370da628a2d71f40eb151e681"
+      }
+    },
+    "mouth.happy.speaking": {
+      "webp": {
+        "path": "mouth.happy.speaking.webp",
+        "sha256": "9df93213c06285b85b0e679835627c469b9bdb44cc538fd5dcc7dd5976f8317a"
+      },
+      "png": {
+        "path": "mouth.happy.speaking.png",
+        "sha256": "475d0742a67207cad4f52804ac1bfa5798cfa36aabb5cb4cf4788dd296306f56"
+      }
+    },
+    "mouth.quiet": {
+      "webp": {
+        "path": "mouth.quiet.webp",
+        "sha256": "ad18595e5ef75afd3c4a05800248f2d0330831f5c8fb4faca375dd7c5cbae784"
+      },
+      "png": {
+        "path": "mouth.quiet.png",
+        "sha256": "1f2106d98db5418b75e4af8aafe813bcc4c2f538b4383103de4005421d57a4ec"
+      }
+    },
+    "mouth.quiet.speaking": {
+      "webp": {
+        "path": "mouth.quiet.speaking.webp",
+        "sha256": "93b2c8581abae850aca2cb550843d2ceb26f25545699827e05d76492dff3635a"
+      },
+      "png": {
+        "path": "mouth.quiet.speaking.png",
+        "sha256": "ada38feeb424221545aef77613d4b8a9f0b77287ca73fe845e5266e37475b03b"
+      }
+    },
+    "mouth.tired": {
+      "webp": {
+        "path": "mouth.tired.webp",
+        "sha256": "fcc84727a498d30a7180609d36fd19ffb370643710d09b308f75b401fc2eb6ce"
+      },
+      "png": {
+        "path": "mouth.tired.png",
+        "sha256": "a42d3139765479b22c7e42729a7589aaebfaeeb8ab06ee92533e088d9936be6d"
+      }
+    },
+    "mouth.tired.speaking": {
+      "webp": {
+        "path": "mouth.tired.speaking.webp",
+        "sha256": "ae767d5219a1702ad27bcfc7ebf12143c09cef01015e1a9dcb16d5b0a50617be"
+      },
+      "png": {
+        "path": "mouth.tired.speaking.png",
+        "sha256": "b0e59ef86c2ecff0557aad828718702679a1d865934985837772ed0e2191bc73"
+      }
+    }
+  },
+  "combinations": {
+    "calm.idle": {
+      "base": "base.shared",
+      "eyes": "eyes.calm",
+      "mouth": "mouth.calm",
+      "brow": "brow.calm",
+      "effect": null,
+      "speakingMouth": null
+    },
+    "calm.recording": {
+      "base": "base.shared",
+      "eyes": "eyes.calm",
+      "mouth": "mouth.calm",
+      "brow": "brow.calm",
+      "effect": "effect.recording",
+      "speakingMouth": null
+    },
+    "calm.waiting": {
+      "base": "base.shared",
+      "eyes": "eyes.calm",
+      "mouth": "mouth.calm",
+      "brow": "brow.calm",
+      "effect": "effect.waiting",
+      "speakingMouth": null
+    },
+    "calm.speaking": {
+      "base": "base.shared",
+      "eyes": "eyes.calm",
+      "mouth": "mouth.calm",
+      "brow": "brow.calm",
+      "effect": null,
+      "speakingMouth": "mouth.calm.speaking"
+    },
+    "happy.idle": {
+      "base": "base.shared",
+      "eyes": "eyes.happy",
+      "mouth": "mouth.happy",
+      "brow": "brow.happy",
+      "effect": null,
+      "speakingMouth": null
+    },
+    "happy.recording": {
+      "base": "base.shared",
+      "eyes": "eyes.happy",
+      "mouth": "mouth.happy",
+      "brow": "brow.happy",
+      "effect": "effect.recording",
+      "speakingMouth": null
+    },
+    "happy.waiting": {
+      "base": "base.shared",
+      "eyes": "eyes.happy",
+      "mouth": "mouth.happy",
+      "brow": "brow.happy",
+      "effect": "effect.waiting",
+      "speakingMouth": null
+    },
+    "happy.speaking": {
+      "base": "base.shared",
+      "eyes": "eyes.happy",
+      "mouth": "mouth.happy",
+      "brow": "brow.happy",
+      "effect": null,
+      "speakingMouth": "mouth.happy.speaking"
+    },
+    "quiet.idle": {
+      "base": "base.shared",
+      "eyes": "eyes.quiet",
+      "mouth": "mouth.quiet",
+      "brow": "brow.quiet",
+      "effect": null,
+      "speakingMouth": null
+    },
+    "quiet.recording": {
+      "base": "base.shared",
+      "eyes": "eyes.quiet",
+      "mouth": "mouth.quiet",
+      "brow": "brow.quiet",
+      "effect": "effect.recording",
+      "speakingMouth": null
+    },
+    "quiet.waiting": {
+      "base": "base.shared",
+      "eyes": "eyes.quiet",
+      "mouth": "mouth.quiet",
+      "brow": "brow.quiet",
+      "effect": "effect.waiting",
+      "speakingMouth": null
+    },
+    "quiet.speaking": {
+      "base": "base.shared",
+      "eyes": "eyes.quiet",
+      "mouth": "mouth.quiet",
+      "brow": "brow.quiet",
+      "effect": null,
+      "speakingMouth": "mouth.quiet.speaking"
+    },
+    "tired.idle": {
+      "base": "base.shared",
+      "eyes": "eyes.tired",
+      "mouth": "mouth.tired",
+      "brow": "brow.tired",
+      "effect": null,
+      "speakingMouth": null
+    },
+    "tired.recording": {
+      "base": "base.shared",
+      "eyes": "eyes.tired",
+      "mouth": "mouth.tired",
+      "brow": "brow.tired",
+      "effect": "effect.recording",
+      "speakingMouth": null
+    },
+    "tired.waiting": {
+      "base": "base.shared",
+      "eyes": "eyes.tired",
+      "mouth": "mouth.tired",
+      "brow": "brow.tired",
+      "effect": "effect.waiting",
+      "speakingMouth": null
+    },
+    "tired.speaking": {
+      "base": "base.shared",
+      "eyes": "eyes.tired",
+      "mouth": "mouth.tired",
+      "brow": "brow.tired",
+      "effect": null,
+      "speakingMouth": "mouth.tired.speaking"
+    }
+  }
+}

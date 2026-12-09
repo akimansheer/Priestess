@@ -1,0 +1,17 @@
+def verifier = rootProject.file('../tools/verify-role-assets.mjs')
+def localAssets = rootProject.file('../data/m6-01-2/layers')
+def overrideAssets = providers.environmentVariable('PRIESTESS_ROLE_ASSET_ROOT')
+def strictAssets = providers.gradleProperty('requireRoleAssets').map { it.toBoolean() }.orElse(false)
+
+def verifyRoleAssets = tasks.register('verifyRoleAssets', Exec) {
+    workingDir(rootProject.projectDir.parentFile)
+    // Android-only builds from a fresh checkout can use the existing renderer without Node.
+    onlyIf('local role assets or strict asset validation requested') {
+        localAssets.exists() || overrideAssets.orNull || strictAssets.get()
+    }
+    commandLine('node', verifier.absolutePath)
+    if (strictAssets.get()) {
+        args('--require-assets')
+    }
+}
+tasks.named('preBuild').configure { dependsOn(verifyRoleAssets) }

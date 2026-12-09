@@ -5,7 +5,8 @@
   },
   "name": "priestess-web",
   "scripts": {
-    "build": "tsc --noEmit && vite build"
+    "build": "node ../tools/verify-role-assets.mjs && tsc --noEmit && vite build",
+    "build:role-assets": "node ../tools/verify-role-assets.mjs --require-assets && tsc --noEmit && vite build"
   },
   "private": true
 }

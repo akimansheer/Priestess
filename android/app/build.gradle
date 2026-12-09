@@ -29,6 +29,7 @@ android {
 }
 
 apply from: 'wake-assets.gradle'
+apply from: 'role-assets.gradle'
 
 dependencies {
     implementation platform('androidx.compose:compose-bom:2025.02.00')
