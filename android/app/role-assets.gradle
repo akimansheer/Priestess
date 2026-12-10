@@ -1,4 +1,7 @@
+import groovy.json.JsonSlurper
+
 def verifier = rootProject.file('../tools/verify-role-assets.mjs')
+def manifest = rootProject.file('../assets/priestess/manifest.json')
 def localAssets = rootProject.file('../data/m6-01-2/layers')
 def overrideAssets = providers.environmentVariable('PRIESTESS_ROLE_ASSET_ROOT')
 def strictAssets = providers.gradleProperty('requireRoleAssets').map { it.toBoolean() }.orElse(false)
@@ -14,4 +17,22 @@ def verifyRoleAssets = tasks.register('verifyRoleAssets', Exec) {
         args('--require-assets')
     }
 }
-tasks.named('preBuild').configure { dependsOn(verifyRoleAssets) }
+def generatedArtwork = layout.buildDirectory.dir('generated/roleArtwork')
+def roleManifest = new JsonSlurper().parse(manifest)
+def runtimeFiles = roleManifest.assets.values().collect { it.webp.path } + roleManifest.assets[roleManifest.fallback].png.path
+def prepareRoleArtwork = tasks.register('prepareRoleArtwork', Sync) {
+    dependsOn(verifyRoleAssets)
+    inputs.file(manifest)
+    into(generatedArtwork)
+    from(manifest) { into('role-artwork') }
+    from({
+        def override = overrideAssets.orNull
+        override ? rootProject.projectDir.parentFile.toPath().resolve(override).toFile() : localAssets
+    }) {
+        into('role-artwork')
+        // Android supports WebP on every supported API level.
+        include(runtimeFiles)
+    }
+}
+android.sourceSets.main.assets.srcDir(generatedArtwork)
+tasks.named('preBuild').configure { dependsOn(prepareRoleArtwork) }

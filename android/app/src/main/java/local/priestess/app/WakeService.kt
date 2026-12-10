@@ -68,7 +68,8 @@ class WakeService : Service() {
                 val hit = state.hit?.takeIf { it.needsTap && canNotify() }
                 if (hit == null) notifications.cancel(HIT_ID)
                 else notifications.notify(HIT_ID, Notification.Builder(this@WakeService, HIT)
-                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setSmallIcon(R.drawable.ic_priestess_mark)
+                    .setColor(getColor(R.color.priestess_role_ink))
                     .setContentTitle("听到了「普瑞赛斯」")
                     .setContentText("点此返回 App 开始录音")
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -105,7 +106,8 @@ class WakeService : Service() {
             else -> "准备或暂停监听"
         }
         return Notification.Builder(this, LISTEN)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_priestess_mark)
+            .setColor(getColor(R.color.priestess_role_ink))
             .setContentTitle("普瑞赛斯本地唤醒")
             .setContentText(text)
             .setContentIntent(open())

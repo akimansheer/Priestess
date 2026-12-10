@@ -1,0 +1,21 @@
+:root {
+  --role-ink: #3b2d50;
+  --role-midtone: #8c79a7;
+  --role-highlight: #cfbfe4;
+
+  --web-background: #151420;
+  --web-text: #f1edf7;
+  --panel: #201d2e;
+  --line: #4d435d;
+  --muted: #c9bfd7;
+  --accent: #d4c2f2;
+  --web-role-backlight: #403052;
+  --web-control: #292437;
+  --web-control-border: #665878;
+  --web-primary-text: #251d34;
+  --web-primary-hover: #e7dafb;
+
+  --android-primary: #d1beff;
+  --android-surface: #121019;
+  --android-surface-container: #211b2d;
+}

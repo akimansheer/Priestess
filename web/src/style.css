@@ -1,12 +1,10 @@
+@import '../../assets/priestess/palette.css';
+
 :root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
-  background: #151420;
-  color: #f1edf7;
-  --panel: #201d2e;
-  --line: #4d435d;
-  --muted: #c9bfd7;
-  --accent: #d4c2f2;
+  background: var(--web-background);
+  color: var(--web-text);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -78,7 +76,7 @@ p, small { color: var(--muted); }
   align-content: center;
   min-height: 24rem;
   text-align: center;
-  background-image: radial-gradient(ellipse at 50% 42%, #403052, transparent 72%);
+  background-image: radial-gradient(ellipse at 50% 42%, var(--web-role-backlight), transparent 72%);
 }
 
 #role-state { margin: .5rem 0 0; font-size: .875rem; }
@@ -136,8 +134,8 @@ input, button, textarea, select {
   min-width: 0;
   font: inherit;
   color: inherit;
-  background: #292437;
-  border: 1px solid #665878;
+  background: var(--web-control);
+  border: 1px solid var(--web-control-border);
   border-radius: .45rem;
   padding: .5rem .75rem;
 }
@@ -147,7 +145,7 @@ button {
   cursor: pointer;
   font-weight: 600;
 }
-button:hover:enabled { background: #3b2d50; }
+button:hover:enabled { background: var(--role-ink); }
 button:disabled { opacity: .65; cursor: default; }
 :focus-visible, label:has(input[type="time"]):focus-within {
   outline: 2px solid var(--accent);
@@ -172,9 +170,9 @@ li button { margin: .25rem .3rem; }
   max-width: min(100%, 42rem);
   padding: .65rem .85rem;
   border-radius: .75rem;
-  background-color: #292437;
+  background-color: var(--web-control);
 }
-#history li[data-role="user"] { justify-self: end; background-color: #3b2d50; }
+#history li[data-role="user"] { justify-self: end; background-color: var(--role-ink); }
 
 #history p {
   white-space: pre-wrap;
@@ -186,8 +184,8 @@ li button { margin: .25rem .3rem; }
 #avatar { margin: 0; }
 #avatar figcaption { color: var(--accent); }
 #message-text { min-height: 5rem; }
-#send-message { justify-self: end; background: var(--accent); color: #251d34; }
-#send-message:hover:enabled { background: #e7dafb; }
+#send-message { justify-self: end; background: var(--accent); color: var(--web-primary-text); }
+#send-message:hover:enabled { background: var(--web-primary-hover); }
 
 @media (max-width: 48rem) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
@@ -201,8 +199,8 @@ li button { margin: .25rem .3rem; }
   height: 8rem;
   margin: 0 auto 0.5rem;
   background:
-    radial-gradient(ellipse 27% 28% at 50% 30%, #cfbfe4 97%, transparent),
-    radial-gradient(ellipse 46% 42% at 50% 95%, #8c79a7 97%, transparent);
+    radial-gradient(ellipse 27% 28% at 50% 30%, var(--role-highlight) 97%, transparent),
+    radial-gradient(ellipse 46% 42% at 50% 95%, var(--role-midtone) 97%, transparent);
 }
 
 .portrait-stage {
@@ -215,8 +213,8 @@ li button { margin: .25rem .3rem; }
 .portrait-stage:not([data-artwork-mode]),
 .portrait-stage[data-artwork-mode="placeholder"] {
   background:
-    radial-gradient(ellipse 14% 13% at 50% 33%, #cfbfe4 97%, transparent),
-    radial-gradient(ellipse 23% 21% at 50% 65%, #8c79a7 97%, transparent);
+    radial-gradient(ellipse 14% 13% at 50% 33%, var(--role-highlight) 97%, transparent),
+    radial-gradient(ellipse 23% 21% at 50% 65%, var(--role-midtone) 97%, transparent);
 }
 
 .portrait-stage:not([data-artwork-mode]) > span,
@@ -269,7 +267,7 @@ li button { margin: .25rem .3rem; }
 
 .avatar-eye, .avatar-mouth {
   position: absolute;
-  color: #3b2d50;
+  color: var(--role-ink);
 }
 
 .avatar-eye {

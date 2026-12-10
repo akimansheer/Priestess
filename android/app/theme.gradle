@@ -1,0 +1,36 @@
+import java.util.regex.Pattern
+
+def paletteFile = rootProject.file('../assets/priestess/palette.css')
+def themeResources = layout.buildDirectory.dir('generated/themeResources')
+def androidColors = [
+    priestess_role_ink: 'role-ink',
+    priestess_role_midtone: 'role-midtone',
+    priestess_role_highlight: 'role-highlight',
+    priestess_brand_background: 'web-background',
+    priestess_primary: 'android-primary',
+    priestess_surface: 'android-surface',
+    priestess_surface_container: 'android-surface-container',
+]
+
+def generateThemeResources = tasks.register('generateThemeResources') {
+    inputs.file(paletteFile)
+    inputs.property('androidColors', androidColors)
+    outputs.dir(themeResources)
+    doLast {
+        def css = paletteFile.getText('UTF-8')
+        def colors = androidColors.collect { resource, token ->
+            def declaration = '(?m)^\\h*--' + Pattern.quote(token) + ':\\h*(#[0-9a-fA-F]{6});\\h*$'
+            def matcher = Pattern.compile(declaration).matcher(css)
+            if (!matcher.find()) throw new GradleException("Missing or invalid palette token --${token} in ${paletteFile}")
+            def hex = matcher.group(1)
+            if (matcher.find()) throw new GradleException("Duplicate palette token --${token} in ${paletteFile}")
+            "    <color name=\"${resource}\">${hex}</color>"
+        }
+        def output = themeResources.get().file('values/priestess_colors.xml').asFile
+        output.parentFile.mkdirs()
+        output.setText("<resources>\n${colors.join('\n')}\n</resources>\n", 'UTF-8')
+    }
+}
+
+android.sourceSets.main.res.srcDir(themeResources)
+tasks.named('preBuild').configure { dependsOn(generateThemeResources) }

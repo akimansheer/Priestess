@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/priestess_role_highlight"
+        android:pathData="M54,27 L77,48 L77,75 L71,81 L71,51 L54,35 L37,51 L37,81 L31,75 L31,48 Z" />
+    <path
+        android:fillColor="@color/priestess_role_highlight"
+        android:pathData="M54,47 L64,57 L54,67 L44,57 Z M54,53 L50,57 L54,61 L58,57 Z"
+        android:fillType="evenOdd" />
+</vector>

@@ -7,8 +7,9 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_priestess"
         android:label="Priestess"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.Priestess"
         android:usesCleartextTraffic="true">
         <service android:name=".WakeService" android:foregroundServiceType="microphone" android:exported="false" />
         <activity

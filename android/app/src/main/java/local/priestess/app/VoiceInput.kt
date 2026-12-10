@@ -42,9 +42,6 @@ internal fun VoiceInput(state: VoiceState, hasConversation: Boolean, model: Chat
     val colors = MaterialTheme.colorScheme
 
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        if (state.detail.isNotEmpty()) {
-            Text(state.detail, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp))
-        }
         if (state.phase == VoicePhase.RETRY) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = model::retryVoice) { Text("重试语音") }

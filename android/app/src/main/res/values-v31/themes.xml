@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Priestess" parent="Theme.Priestess.Base">
+        <item name="android:windowSplashScreenBackground">@color/priestess_brand_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_priestess_mark</item>
+    </style>
+</resources>

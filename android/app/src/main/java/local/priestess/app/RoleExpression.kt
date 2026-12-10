@@ -6,13 +6,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
+import local.priestess.app.ui.theme.PriestessRoleColors
+import local.priestess.app.ui.chat.RoleArtwork
 
 internal enum class Mood(val wireValue: String, val label: String) {
     CALM("calm", "平静"), HAPPY("happy", "愉快"), QUIET("quiet", "安静"), TIRED("tired", "疲倦"),
@@ -53,14 +54,24 @@ internal data class RoleState(
 @Composable
 internal fun RoleExpression(mood: Mood, interaction: InteractionExpression?) {
     val label = interaction?.label ?: mood.label
-    Canvas(Modifier.size(width = 72.dp, height = 80.dp).semantics { contentDescription = "${label}表情" }) {
-        val ink = Color(0xFF3B2D50)
+    val key = "${mood.wireValue}.${interaction?.name?.lowercase() ?: "idle"}"
+    RoleArtwork(key, Modifier.semantics { contentDescription = "${label}表情" }) { modifier ->
+        LegacyRoleExpression(mood, interaction, modifier)
+    }
+}
+
+@Composable
+private fun LegacyRoleExpression(mood: Mood, interaction: InteractionExpression?, modifier: Modifier) {
+    val ink = PriestessRoleColors.ink
+    val midtone = PriestessRoleColors.midtone
+    val highlight = PriestessRoleColors.highlight
+    Canvas(modifier.size(width = 72.dp, height = 80.dp)) {
         val width = size.width
         val height = size.height
         val stroke = width * .026f
         fun point(x: Float, y: Float) = Offset(width * x, height * y)
-        drawOval(Color(0xFF8C79A7), point(.12f, .57f), Size(width * .76f, height * .40f))
-        drawOval(Color(0xFFCFBFE4), point(.25f, .08f), Size(width * .5f, height * .56f))
+        drawOval(midtone, point(.12f, .57f), Size(width * .76f, height * .40f))
+        drawOval(highlight, point(.25f, .08f), Size(width * .5f, height * .56f))
         if (interaction != null) {
             for (eye in listOf(.41f, .59f)) {
                 val radius = width * if (interaction == InteractionExpression.RECORDING) .045f else .033f

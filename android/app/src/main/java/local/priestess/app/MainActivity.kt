@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,15 +30,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,7 +45,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -65,6 +60,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import local.priestess.app.ui.chat.MessageBubble
+import local.priestess.app.ui.chat.VoiceHud
+import local.priestess.app.ui.theme.PriestessTheme
 
 class MainActivity : ComponentActivity() {
     private val model: ChatViewModel by viewModels()
@@ -130,12 +128,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Color(0xFFD1BEFF),
-                background = Color(0xFF121019),
-                surface = Color(0xFF121019),
-                surfaceContainer = Color(0xFF211B2D),
-            )) {
+            PriestessTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
                         when {
@@ -211,6 +204,7 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
             if (snapshot.avatarVisible) RoleExpression(snapshot.roleState.mood,
                 interactionExpression(state.voice.phase, state.playback.phase))
         }
+        VoiceHud(state.voice, state.playback, model::replayVoice, model::stopPlayback)
         if (messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (state.busy) CircularProgressIndicator(Modifier.size(24.dp))
@@ -234,7 +228,6 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
                 Text(if (state.retrySend) "重试发送" else "发送")
             }
         }
-        PlaybackControls(state.playback, state.voice.canRecord, model)
         VoiceInput(state.voice, snapshot != null, model)
         WakeControls(snapshot != null, model)
         TextButton(onClick = model::unpair, enabled = !state.busy) { Text("清除本机配对") }
@@ -274,47 +267,6 @@ private fun WakeControls(hasConversation: Boolean, model: ChatViewModel) {
                 if (needed.isEmpty()) model.toggleWake() else permissions.launch(needed.toTypedArray())
             }
         }) { Text(if (wake.enabled) "停止唤醒" else "开启本地唤醒") }
-    }
-}
-
-@Composable
-private fun PlaybackControls(state: PlaybackState, canReplay: Boolean, model: ChatViewModel) {
-    val label = state.notice ?: when (state.phase) {
-        PlaybackPhase.LOADING -> "正在加载语音"
-        PlaybackPhase.PLAYING -> "正在播报"
-        PlaybackPhase.READY -> null
-    }
-    if (state.clip == null && label == null) return
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label ?: "语音回复", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-        if (state.clip != null) {
-            if (state.phase == PlaybackPhase.READY) {
-                TextButton(onClick = model::replayVoice, enabled = canReplay) { Text("重播语音") }
-            } else {
-                TextButton(onClick = model::stopPlayback) { Text("停止播报") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MessageBubble(message: ChatMessage) {
-    val own = message.role == "user"
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (own) Alignment.CenterEnd else Alignment.CenterStart) {
-        Card(Modifier.widthIn(max = 460.dp), colors = CardDefaults.cardColors(
-            containerColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-        )) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (message.role == "assistant" && message.source == "proactive") {
-                    Text("主动搭话", style = MaterialTheme.typography.labelSmall)
-                }
-                Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                if (own && message.status != "completed") {
-                    Text(if (message.status == "failed") "回复失败" else "等待回复",
-                        style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
     }
 }
 
