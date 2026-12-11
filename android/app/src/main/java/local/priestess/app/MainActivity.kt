@@ -5,6 +5,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,18 +42,27 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -127,14 +140,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            val state by model.state.collectAsStateWithLifecycle()
+            val state = model.state.collectAsStateWithLifecycle()
+            val initializing by remember(state) { derivedStateOf { state.value.initializing } }
+            val paired by remember(state) { derivedStateOf { state.value.paired } }
             PriestessTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
                         when {
-                            state.initializing -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                            state.paired -> ChatScreen(state, model)
-                            else -> PairingScreen(state, model::pair)
+                            initializing -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            paired -> ChatScreen(state, model)
+                            else -> PairingScreen(state.value, model::pair)
                         }
                     }
                 }
@@ -172,12 +187,34 @@ private fun PairingScreen(state: ChatState, pair: (String, String, String) -> Un
     }
 }
 
+private data class ChatPresentation(
+    val ready: Boolean,
+    val deviceName: String,
+    val messages: List<ChatMessage>,
+    val connection: ConnectionState,
+    val voice: VoiceState,
+    val playback: PlaybackState,
+    val busy: Boolean,
+    val error: String?,
+    val draft: String,
+    val retrySend: Boolean,
+)
+
 @Composable
-private fun ChatScreen(state: ChatState, model: ChatViewModel) {
-    val snapshot = state.snapshot
+private fun ChatScreen(source: State<ChatState>, model: ChatViewModel) {
+    val state by remember(source) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val chat = source.value
+            ChatPresentation(
+                chat.snapshot != null, chat.snapshot?.deviceName ?: chat.server,
+                chat.snapshot?.messages.orEmpty(), chat.connection, chat.voice, chat.playback,
+                chat.busy, chat.error, chat.draft, chat.retrySend,
+            )
+        }
+    }
     val listState = rememberLazyListState()
     val focus = LocalFocusManager.current
-    val messages = snapshot?.messages.orEmpty()
+    val messages = state.messages
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex)
     }
@@ -187,7 +224,7 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
             Text("共享会话", style = MaterialTheme.typography.headlineSmall)
             TextButton(onClick = model::refresh, enabled = !state.busy) { Text("刷新") }
         }
-        Text(snapshot?.deviceName ?: state.server, style = MaterialTheme.typography.labelLarge)
+        Text(state.deviceName, style = MaterialTheme.typography.labelLarge)
         Text(
             when (state.connection) {
                 ConnectionState.CONNECTING -> "正在连接同步"
@@ -196,19 +233,12 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
             },
             style = MaterialTheme.typography.labelMedium,
         )
-        if (snapshot != null) {
-            val avatar = if (snapshot.avatarVisible) "登场" else "隐藏"
-            val activity = if (snapshot.roleState.resting) "休息中" else "活动中"
-            Text("角色$avatar · ${snapshot.roleState.mood.label} · $activity",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (snapshot.avatarVisible) RoleExpression(snapshot.roleState.mood,
-                interactionExpression(state.voice.phase, state.playback.phase))
-        }
+        ChatRole(source)
         VoiceHud(state.voice, state.playback, model::replayVoice, model::stopPlayback)
         if (messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (state.busy) CircularProgressIndicator(Modifier.size(24.dp))
-                else if (snapshot != null) Text("还没有消息", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else if (state.ready) Text("还没有消息", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyColumn(
@@ -222,16 +252,64 @@ private fun ChatScreen(state: ChatState, model: ChatViewModel) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(state.draft, model::setDraft, Modifier.weight(1f).testTag("draft"), label = { Text("输入消息") },
-                maxLines = 4, enabled = snapshot != null && !state.retrySend)
+                maxLines = 4, enabled = state.ready && !state.retrySend)
             Button(onClick = { focus.clearFocus(); model.send() },
-                enabled = snapshot != null && !state.busy && state.draft.isNotBlank()) {
+                enabled = state.ready && !state.busy && state.draft.isNotBlank()) {
                 Text(if (state.retrySend) "重试发送" else "发送")
             }
         }
-        VoiceInput(state.voice, snapshot != null, model)
-        WakeControls(snapshot != null, model)
+        VoiceInput(state.voice, state.ready, model)
+        WakeControls(state.ready, model)
         TextButton(onClick = model::unpair, enabled = !state.busy) { Text("清除本机配对") }
     }
+}
+
+@Composable
+private fun ChatRole(source: State<ChatState>) {
+    val available by remember(source) { derivedStateOf { source.value.snapshot != null } }
+    if (!available) return
+    val visible by remember(source) { derivedStateOf { source.value.snapshot?.avatarVisible == true } }
+    val label = remember(source) {
+        derivedStateOf {
+            source.value.snapshot?.let {
+                val avatar = if (it.avatarVisible) "登场" else "隐藏"
+                val activity = if (it.roleState.resting) "休息中" else "活动中"
+                "角色$avatar · ${it.roleState.mood.label} · $activity"
+            }.orEmpty()
+        }
+    }
+    val appearance = remember(source) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val chat = source.value
+            RoleAppearance(chat.snapshot?.roleState?.mood ?: Mood.CALM,
+                interactionExpression(chat.voice.phase, chat.playback.phase))
+        }
+    }
+    val textStyle = MaterialTheme.typography.bodyLarge
+    val color = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val density = LocalDensity.current
+    val lineHeight = with(density) { textStyle.lineHeight.roundToPx() }
+    val textSize = with(density) { textStyle.fontSize.toPx() }
+    val letterSpacing = textStyle.letterSpacing.value / textStyle.fontSize.value
+    AndroidView(
+        factory = { context ->
+            TextView(context).apply {
+                includeFontPadding = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        },
+        modifier = Modifier.fillMaxWidth().semantics { text = AnnotatedString(label.value) },
+        update = { view ->
+            if (view.currentTextColor != color) view.setTextColor(color)
+            if (view.textSize != textSize) view.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize)
+            if (view.letterSpacing != letterSpacing) view.letterSpacing = letterSpacing
+            if (view.minimumHeight != lineHeight) view.minimumHeight = lineHeight
+            val changed = label.value
+            if (view.text.toString() != changed) view.text = changed
+        },
+    )
+    if (visible) RoleExpression(appearance)
 }
 
 @Composable

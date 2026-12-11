@@ -3,6 +3,9 @@ package local.priestess.app
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -22,6 +25,8 @@ internal enum class Mood(val wireValue: String, val label: String) {
 internal enum class InteractionExpression(val label: String) {
     RECORDING("录音"), WAITING("等待"), SPEAKING("播报"),
 }
+
+internal data class RoleAppearance(val mood: Mood, val interaction: InteractionExpression?)
 
 internal fun interactionExpression(voice: VoicePhase, playback: PlaybackPhase): InteractionExpression? = when {
     voice == VoicePhase.RECORDING || voice == VoicePhase.WAKE_RECORDING || voice == VoicePhase.LIMIT ->
@@ -52,10 +57,18 @@ internal data class RoleState(
 }
 
 @Composable
-internal fun RoleExpression(mood: Mood, interaction: InteractionExpression?) {
-    val label = interaction?.label ?: mood.label
-    val key = "${mood.wireValue}.${interaction?.name?.lowercase() ?: "idle"}"
-    RoleArtwork(key, Modifier.semantics { contentDescription = "${label}表情" }) { modifier ->
+internal fun RoleExpression(appearance: State<RoleAppearance>) {
+    val key = remember(appearance) {
+        derivedStateOf {
+            val (mood, interaction) = appearance.value
+            "${mood.wireValue}.${interaction?.name?.lowercase() ?: "idle"}"
+        }
+    }
+    RoleArtwork(key, Modifier.semantics {
+        val (mood, interaction) = appearance.value
+        contentDescription = "${interaction?.label ?: mood.label}表情"
+    }) { modifier ->
+        val (mood, interaction) = appearance.value
         LegacyRoleExpression(mood, interaction, modifier)
     }
 }

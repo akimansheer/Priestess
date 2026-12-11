@@ -498,7 +498,22 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private suspend fun applyEvent(stored: Session, event: StreamUpdate.Event) = syncLock.withLock {
         val id = event.id ?: return@withLock
         if (session !== stored || id <= (cursor ?: -1)) return@withLock
-        if (event.kind in snapshotEvents && id > (state.value.snapshot?.eventCursor ?: -1)) {
+        val current = state.value.snapshot
+        if (event.kind == "role_state.changed" && current != null) {
+            if (id > current.eventCursor) {
+                val role = withContext(Dispatchers.IO) {
+                    PriestessApi(stored.server, stored.credential).roleState()
+                }
+                if (session !== stored) return@withLock
+                if (role.newerThan(current.roleState)) {
+                    mutableState.update { it.copy(snapshot = current.copy(roleState = role)) }
+                }
+            }
+            // The full snapshot reconciles role state on reconnect, so replay is safe.
+            cursor = id
+            return@withLock
+        }
+        if (event.kind in snapshotEvents && id > (current?.eventCursor ?: -1)) {
             fetchSnapshot(stored, replaceCursor = false)
         }
         val clip = if (event.kind == "voice.ready") {
