@@ -281,8 +281,14 @@ private fun ChatRole(source: State<ChatState>) {
     val appearance = remember(source) {
         derivedStateOf(structuralEqualityPolicy()) {
             val chat = source.value
-            RoleAppearance(chat.snapshot?.roleState?.mood ?: Mood.CALM,
-                interactionExpression(chat.voice.phase, chat.playback.phase))
+            val voiceInteraction = interactionExpression(chat.voice.phase, chat.playback.phase)
+            val waitingForReply = chat.snapshot?.messages.orEmpty().any {
+                it.role == "user" && (it.status == "pending" || it.status == "running")
+            }
+            RoleAppearance(
+                chat.snapshot?.roleState?.mood ?: Mood.CALM,
+                voiceInteraction ?: InteractionExpression.WAITING.takeIf { waitingForReply },
+            )
         }
     }
     val textStyle = MaterialTheme.typography.bodyLarge
